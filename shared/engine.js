@@ -179,6 +179,26 @@ export function playableCards(state, me) {
   return [...new Set(state.players[me].hand)].filter((c) => hasEffect(state, me, c));
 }
 
+/** 这张牌为什么现在没有效果（给玩家看的一句话）。有效果时返回 null。 */
+export function explainNoEffect(state, me, cardId) {
+  if (hasEffect(state, me, cardId)) return null;
+  const mine = state.players[me]?.pigs || [];
+  switch (cardId) {
+    case 'mud':       return '你没有能弄脏的干净猪了（盖着美美猪的也不行）';
+    case 'rain':      return '场上没有能被雨冲干净的脏猪（有猪圈或美美猪的不受影响）';
+    case 'barn':      return '你的猪都已经有猪圈了';
+    case 'rod':       return mine.some((g) => g.barn) ? '你的猪圈都已经装好避雷针了' : '你还没有猪圈，避雷针要装在猪圈上';
+    case 'lock':      return '要先有猪圈、而且圈里是脏猪（不能是美美猪）才能钉死圈门';
+    case 'lightning': return '对手没有能烧的猪圈（装了避雷针的烧不掉）';
+    case 'farmer':    return '对手没有能刷的脏猪（圈门钉死的、美美猪都刷不了）';
+    case 'pretty':    return '没有能打扮的猪（已经是美美猪的、圈门钉死的脏猪都不行）';
+    case 'escape':    return '场上没有美美猪可以赶走';
+    default:          return '现在用不了';
+  }
+}
+
+const cardName = (id) => CARD_BY_ID[id]?.name_zh ?? id;
+
 // ---------- 执行 ----------
 function resolve(state, me, cardId, target) {
   const ev = { type: 'play', player: me, card: cardId, target: target ?? null };
@@ -264,10 +284,11 @@ function endRound(state, winner, kind) {
   p.awards.push({ kind: kind === 'dirty' ? 'bucket' : 'trophy', value });
   state.events.push({ type: 'award', player: winner, kind, value });
   if (t.buckets.length > 0 && t.trophies.length > 0) { state.phase = 'roundOver'; return; }
-  // 任意一叠拿完：比总分
+  // 任意一叠拿完：比总分（中途退出的人不参与）
   const score = (q) => q.carrots + q.stars;
-  const best = Math.max(...state.players.map(score));
-  const leaders = state.players.map((q, i) => (score(q) === best ? i : -1)).filter((i) => i >= 0);
+  const eligible = state.players.map((_, i) => i).filter((i) => !state.players[i].left);
+  const best = Math.max(...eligible.map((i) => score(state.players[i])));
+  const leaders = eligible.filter((i) => score(state.players[i]) === best);
   if (leaders.length === 1) { finish(state, leaders[0]); return; }
   state.tiebreak = true;
   state.players.forEach((q, i) => { q.active = leaders.includes(i); });
@@ -289,6 +310,44 @@ function endTurn(state) {
   state.events.push({ type: 'turn', current: state.current });
 }
 
+/** 玩家中途退出：手牌和场上的牌进弃牌堆，猪离场；剩不到 2 人时剩下的人获胜。 */
+function quit(state, me) {
+  const p = state.players[me];
+  if (!p || p.left) throw new RuleError('你已经退出了');
+  if (state.phase === 'gameOver') { p.left = true; return; }
+  const wasCurrent = state.current === me && p.active;
+  state.discard.push(...p.hand);
+  for (const g of p.pigs) {
+    if (g.barn) state.discard.push('barn');
+    if (g.rod) state.discard.push('rod');
+    if (g.lock) state.discard.push('lock');
+    if (g.pretty) state.discard.push('pretty');
+  }
+  p.hand = [];
+  p.pigs = [];
+  p.left = true;
+  p.active = false;
+  state.events.push({ type: 'quit', player: me });
+
+  // 还能继续玩的人：进行中的局看 active；局间休息时看没退出的（加赛时只看加赛的人）
+  const remaining = state.players.map((_, i) => i).filter((i) => {
+    const q = state.players[i];
+    if (q.left) return false;
+    return state.phase === 'roundOver' && !state.tiebreak ? true : q.active;
+  });
+  if (remaining.length < 2) {
+    const w = remaining[0] ?? null;
+    if (w != null) state.roundWinner = { player: w, kind: 'forfeit' };
+    finish(state, w);
+    return;
+  }
+  if (wasCurrent && (state.phase === 'playing' || state.phase === 'luckybird')) {
+    state.current = nextActive(state, me);
+    state.phase = 'playing';
+    state.events.push({ type: 'turn', current: state.current });
+  }
+}
+
 function takeFromHand(p, cardId) {
   const i = p.hand.indexOf(cardId);
   if (i < 0) throw new RuleError('你手里没有这张牌');
@@ -302,6 +361,7 @@ function takeFromHand(p, cardId) {
  *   { type: 'discard',  player, card }           不出牌，弃掉一张
  *   { type: 'swapHand', player }                 3 张都没效果：亮牌、全弃、重抽
  *   { type: 'nextRound' }                        锦标赛：开始下一局
+ *   { type: 'quit',     player }                 中途退出（任何时候都可以）
  */
 export function applyMove(prev, move) {
   const state = structuredClone(prev);
@@ -313,6 +373,7 @@ export function applyMove(prev, move) {
     startRound(state, nextActive(state, state.roundWinner.player));
     return state;
   }
+  if (move.type === 'quit') { quit(state, move.player); return state; }
 
   if (state.phase !== 'playing' && state.phase !== 'luckybird') throw new RuleError('这一局已经结束了');
   const me = move.player;
@@ -326,7 +387,9 @@ export function applyMove(prev, move) {
       if (!CARD_BY_ID[cardId]) throw new RuleError(`未知的卡：${cardId}`);
       if (!p.hand.includes(cardId)) throw new RuleError('你手里没有这张牌');
       // 裁定 1：没有效果的牌不能打出，只能弃掉
-      if (!hasEffect(state, me, cardId)) throw new RuleError('这张牌现在没有效果，只能弃掉');
+      if (!hasEffect(state, me, cardId)) {
+        throw new RuleError(`「${cardName(cardId)}」现在没有效果：${explainNoEffect(state, me, cardId)}。可以把它弃掉。`);
+      }
       let target = null;
       if (!NO_TARGET.has(cardId)) {
         if (!move.target) throw new RuleError('请选择一个目标');
@@ -355,7 +418,7 @@ export function applyMove(prev, move) {
     case 'discard': {
       // 裁定 9：幸运鸟回合里，有效果的牌必须打出，只有没效果的才能弃
       if (bonus && p.hand.includes(move.card) && hasEffect(state, me, move.card)) {
-        throw new RuleError('幸运鸟回合：能打出的牌必须打出');
+        throw new RuleError(`幸运鸟回合：「${cardName(move.card)}」能打出，必须打出`);
       }
       takeFromHand(p, move.card);
       state.discard.push(move.card);
@@ -385,7 +448,7 @@ export function viewFor(state, me) {
     options: state.options,
     you: me,
     players: state.players.map((p, i) => ({
-      name: p.name, active: p.active, pigs: p.pigs, carrots: p.carrots, stars: p.stars, awards: p.awards,
+      name: p.name, active: p.active, left: !!p.left, pigs: p.pigs, carrots: p.carrots, stars: p.stars, awards: p.awards,
       handCount: p.hand.length,
       hand: i === me ? p.hand : undefined,
     })),

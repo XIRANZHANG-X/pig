@@ -21,63 +21,91 @@
       <input id="code" maxlength="4" placeholder="房间码" autocomplete="off" class="code-input">
       <button id="join-btn">加入房间</button>
     </div>
-    <div class="divider">或者</div>
+    <div class="divider">或者自己开一桌</div>
     <fieldset class="options">
       <label><input type="checkbox" id="opt-expansion"> 加入扩展「小猪选美」</label>
       <label><input type="checkbox" id="opt-blitz"> 闪电变体（4 张手牌）</label>
       <label><input type="checkbox" id="opt-tournament" disabled> 锦标赛模式（需扩展）</label>
     </fieldset>
-    <button id="create-btn" class="primary">创建房间</button>
-    <p class="hint"><a href="#" id="rules-link">规则说明</a></p>
+    <button id="create-btn" class="primary wide">创建房间</button>
+    <p class="hint"><a href="#" class="rules-link">规则说明</a></p>
   </section>
 
   <!-- 等待室 -->
   <section id="waiting" class="panel center hidden">
-    <h2>房间码 <span id="room-code" class="code"></span></h2>
-    <p class="sub">把房间码发给朋友，2–4 人即可开局</p>
+    <p class="sub">房间码</p>
+    <div class="room-code-row"><span id="room-code" class="code big"></span><button id="copy-btn" class="small">复制邀请链接</button></div>
+    <p id="invite-link" class="invite"></p>
     <ul id="seat-list"></ul>
     <p id="opt-summary" class="sub"></p>
-    <button id="start-btn" class="primary">开始游戏</button>
-    <p id="wait-host" class="sub hidden">等待房主开始…</p>
-    <button id="leave-btn" class="link">离开房间</button>
+    <p id="wait-note" class="sub"></p>
+    <button id="start-btn" class="primary wide">开始游戏</button>
+    <button id="leave-btn" class="ghost wide">离开房间</button>
   </section>
 
   <!-- 游戏 HUD -->
   <section id="hud" class="hidden">
-    <header id="topbar">
-      <span id="hud-code" class="code small"></span>
-      <span id="turn"></span>
-      <span id="piles"></span>
-    </header>
-    <div id="toast" class="hidden"></div>
+    <div class="corner left">
+      <button id="quit-btn" class="small">⟵ 退出</button>
+      <span class="chip">房间 <b id="hud-code"></b></span>
+    </div>
+    <div class="corner right">
+      <span id="piles" class="chip"></span>
+      <button id="sound-btn" class="small icon" title="提示音">🔊</button>
+      <button class="small icon rules-link" title="规则">？</button>
+    </div>
     <div id="log"></div>
+
+    <div id="stage"></div>
+
     <footer id="hand-area">
+      <div id="status"></div>
       <div id="hint"></div>
-      <div id="hand"></div>
-      <div id="actions">
-        <button id="play-btn" class="primary hidden">打出</button>
-        <button id="discard-btn" class="hidden">弃掉这张</button>
-        <button id="swap-btn" class="hidden">亮牌换手牌</button>
-        <button id="cancel-btn" class="link hidden">取消</button>
+      <div id="hand-wrap">
+        <div id="hand"></div>
+        <!-- 放在手牌右边：出现/消失时手牌区高度不变，不会挡住自己的农场 -->
+        <div id="actions" class="side hidden">
+          <button id="play-btn" class="primary big-btn">出牌</button>
+          <button id="discard-btn" class="big-btn">弃牌</button>
+          <button id="cancel-btn" class="ghost small">取消</button>
+        </div>
+        <div id="swap-row" class="side hidden">
+          <span>手里的牌都用不了</span>
+          <button id="swap-btn" class="primary">亮牌，全部换新</button>
+        </div>
       </div>
     </footer>
   </section>
 
-  <!-- 结束 -->
-  <section id="result" class="panel center hidden">
+  <!-- 结算 -->
+  <section id="result" class="panel center modal hidden">
+    <div id="result-emoji" class="result-emoji"></div>
     <h2 id="result-title"></h2>
     <p id="result-sub" class="sub"></p>
     <ul id="score-list"></ul>
-    <button id="again-btn" class="primary"></button>
-    <button id="exit-btn" class="link">回到大厅</button>
+    <button id="again-btn" class="primary wide"></button>
+    <p id="again-wait" class="sub center-text"></p>
+    <button id="exit-btn" class="ghost wide">退出房间</button>
+  </section>
+
+  <!-- 退出确认 -->
+  <section id="confirm" class="panel center modal hidden">
+    <h2>确定要退出吗？</h2>
+    <p class="sub">游戏进行中退出算弃权：你的猪和牌都会离场，其他人继续玩。</p>
+    <div class="row">
+      <button id="confirm-no" class="primary grow">继续玩</button>
+      <button id="confirm-yes" class="danger grow">退出</button>
+    </div>
   </section>
 
   <!-- 规则 -->
-  <section id="rules" class="panel center hidden">
+  <section id="rules" class="panel center modal hidden">
     <h2>怎么玩</h2>
     <div id="rules-body"></div>
-    <button id="rules-close" class="primary">知道了</button>
+    <button id="rules-close" class="primary wide">知道了</button>
   </section>
+
+  <div id="toast" class="hidden"></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script type="module" src="app.js"></script>

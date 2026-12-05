@@ -6,21 +6,32 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Rooms } from './rooms.js';
 
+// 掉线多久算离开：大厅里短一点，游戏中留时间给刷新、切后台
+const GRACE_LOBBY_MS = 30_000;
+const GRACE_GAME_MS = 90_000;
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const app = express();
 app.use(express.static(path.join(root, 'public')));
 app.use('/shared', (req, res, next) => (req.path.endsWith('.test.js') ? res.sendStatus(404) : next()),
   express.static(path.join(root, 'shared')));
-app.get('/healthz', (_req, res) => res.send('ok'));
+app.get('/health', (_req, res) => res.send('ok'));
 
 const http = createServer(app);
 const io = new Server(http, { pingInterval: 10000, pingTimeout: 20000 });
 const rooms = new Rooms();
+const timers = new Map(); // `${code}:${playerId}` → 掉线计时器
 
 function broadcast(room) {
-  for (const [, socket] of io.of('/').sockets) {
+  for (const socket of io.of('/').sockets.values()) {
     if (socket.data.code === room.code) socket.emit('state', rooms.snapshot(room, socket.data.playerId));
   }
+}
+
+function clearTimer(code, playerId) {
+  const key = `${code}:${playerId}`;
+  clearTimeout(timers.get(key));
+  timers.delete(key);
 }
 
 io.on('connection', (socket) => {
@@ -31,7 +42,7 @@ io.on('connection', (socket) => {
   const on = (event, fn) => socket.on(event, (payload, ack) => {
     try {
       const room = fn(payload || {});
-      if (room) broadcast(room);
+      if (room && rooms.rooms.has(room.code)) broadcast(room);
       if (typeof ack === 'function') ack({ ok: true, code: room?.code });
     } catch (err) {
       const message = err?.name === 'RuleError' ? err.message : '服务器出错了';
@@ -40,20 +51,25 @@ io.on('connection', (socket) => {
     }
   });
 
+  const otherSocketInRoom = (code) => [...io.of('/').sockets.values()]
+    .some((s) => s.id !== socket.id && s.data.playerId === playerId && s.data.code === code);
+
   const enter = (room) => {
-    if (socket.data.code && socket.data.code !== room.code) leave();
+    if (socket.data.code && socket.data.code !== room.code) exit();
     socket.data.code = room.code;
+    clearTimer(room.code, playerId);
     return room;
   };
-  const leave = () => {
+
+  // 主动退出房间（大厅里离开 / 游戏中弃权 / 结算后离开）
+  const exit = () => {
     const code = socket.data.code;
-    if (!code) return;
+    if (!code) return null;
     socket.data.code = null;
-    // 同一玩家可能开了别的连接（重连），只有全部断开才算离开
-    const still = [...io.of('/').sockets.values()].some((s) => s.id !== socket.id && s.data.playerId === playerId && s.data.code === code);
-    if (still) return;
-    const room = rooms.leave(code, playerId);
+    clearTimer(code, playerId);
+    const room = rooms.quit(code, playerId);
     if (room && rooms.rooms.has(code)) broadcast(room);
+    return null;
   };
 
   on('create', ({ name, options }) => enter(rooms.create(playerId, name, options)));
@@ -61,8 +77,22 @@ io.on('connection', (socket) => {
   on('options', ({ options }) => rooms.setOptions(socket.data.code, playerId, options));
   on('start', () => rooms.start(socket.data.code, playerId));
   on('move', ({ move }) => rooms.move(socket.data.code, playerId, move));
-  on('leave', () => { leave(); return null; });
-  socket.on('disconnect', leave);
+  on('quit', () => exit());
+
+  socket.on('disconnect', () => {
+    const code = socket.data.code;
+    if (!code || otherSocketInRoom(code)) return;
+    const room = rooms.disconnect(code, playerId);
+    if (!room) return;
+    broadcast(room);
+    const grace = room.game && room.game.phase !== 'gameOver' ? GRACE_GAME_MS : GRACE_LOBBY_MS;
+    clearTimer(code, playerId);
+    timers.set(`${code}:${playerId}`, setTimeout(() => {
+      timers.delete(`${code}:${playerId}`);
+      const changed = rooms.expire(code, playerId);
+      if (changed && rooms.rooms.has(code)) broadcast(changed);
+    }, grace));
+  });
 });
 
 const port = Number(process.env.PORT) || 8080;

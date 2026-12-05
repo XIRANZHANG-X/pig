@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createGame, applyMove, legalTargets, hasEffect, canSwapHand, playableCards, viewFor, countAllCards, RuleError,
+  createGame, applyMove, legalTargets, hasEffect, canSwapHand, playableCards, explainNoEffect, viewFor, countAllCards, RuleError,
 } from './engine.js';
 
 const pig = (o = {}) => ({ dirty: false, barn: false, rod: false, lock: false, pretty: false, ...o });
@@ -185,8 +185,10 @@ test('裁定 1：没有效果的牌不能打出，只能弃掉', () => {
   const s = setup({ pigs: [[{ dirty: true, barn: true }], [{}]], hands: [['mud', 'farmer', 'rain'], []] });
   for (const c of ['mud', 'farmer', 'rain']) {
     assert.equal(hasEffect(s, 0, c), false, c);
-    assert.throws(() => play(s, 0, c, T(0, 0)), /没有效果，只能弃掉/, c);
+    assert.throws(() => play(s, 0, c, T(0, 0)), /现在没有效果：.+可以把它弃掉/, c);
+    assert.ok(explainNoEffect(s, 0, c), c);
   }
+  assert.throws(() => play(s, 0, 'mud', T(0, 0)), /「泥巴」现在没有效果：你没有能弄脏的干净猪/);
   assert.deepEqual(playableCards(s, 0), []);
   const after = applyMove(s, { type: 'discard', player: 0, card: 'mud' });
   assert.equal(after.discard.at(-1), 'mud');
@@ -419,6 +421,59 @@ test('锦标赛：三人全平时三人都加赛', () => {
   assert.equal(s.tiebreak, true);
   s = applyMove(s, { type: 'nextRound' });
   assert.ok(s.players.every((p) => p.active && p.pigs.length === 3));
+});
+
+// ---------- 中途退出 ----------
+test('退出：不是自己回合也能退；手牌和场上的牌进弃牌堆，猪离场，轮流时跳过他', () => {
+  let s = setup({
+    pigs: [[{}], [{ dirty: true, barn: true, lock: true }, { pretty: true }], [{}]],
+    hands: [['mud'], ['rain', 'barn'], ['mud']],
+  });
+  s = applyMove(s, { type: 'quit', player: 1 });
+  const p = s.players[1];
+  assert.deepEqual([p.left, p.active, p.pigs.length, p.hand.length], [true, false, 0, 0]);
+  assert.ok(s.events.some((e) => e.type === 'quit' && e.player === 1));
+  assert.equal(countAllCards(s), total(s));
+  assert.equal(s.current, 0, '轮到谁不变');
+  s = play(s, 0, 'mud', T(0, 0));
+  assert.equal(s.phase, 'gameOver', '0 号只有一只猪，弄脏就赢');
+
+  let t = setup({ pigs: [[{}, {}], [{}, {}], [{}, {}]], hands: [['mud'], ['mud'], ['mud']] });
+  t = play(t, 0, 'mud', T(0, 0));
+  t = applyMove(t, { type: 'quit', player: 1 });
+  assert.equal(t.current, 2, '1 号退出后跳过他');
+  assert.throws(() => applyMove(t, { type: 'quit', player: 1 }), /已经退出/);
+});
+
+test('退出：轮到自己时退出（包括幸运鸟回合中），轮到下一位', () => {
+  let s = setup({ pigs: [[{}, {}, {}], [{}], [{}]], hands: [['luckybird', 'mud', 'barn'], [], []] });
+  s = play(s, 0, 'luckybird');
+  assert.equal(s.phase, 'luckybird');
+  s = applyMove(s, { type: 'quit', player: 0 });
+  assert.equal(s.phase, 'playing');
+  assert.equal(s.current, 1);
+  assert.equal(countAllCards(s), total(s));
+});
+
+test('退出：只剩 1 人时，剩下的人直接获胜', () => {
+  let s = setup({ pigs: [[{}], [{}]], hands: [['mud'], []] });
+  s = applyMove(s, { type: 'quit', player: 0 });
+  assert.equal(s.phase, 'gameOver');
+  assert.equal(s.champion, 1);
+  assert.deepEqual(s.roundWinner, { player: 1, kind: 'forfeit' });
+});
+
+test('退出：锦标赛局间退出的人不再参加，也不参与比分', () => {
+  let s = createGame({ players: ['a', 'b', 'c'], expansion: true, tournament: true, startPlayer: 0, seed: 3 });
+  s = winRound(s, 1, 'dirty');            // b 1 胡萝卜
+  s = applyMove(s, { type: 'quit', player: 1 });
+  assert.equal(s.phase, 'roundOver');
+  s = applyMove(s, { type: 'nextRound' });
+  assert.equal(s.players[1].pigs.length, 0);
+  assert.notEqual(s.current, 1);
+  s = winRound(s, 0, 'dirty');  s = applyMove(s, { type: 'nextRound' }); // a 2
+  s = winRound(s, 2, 'dirty');                                           // c 3，泥桶拿完
+  assert.equal(s.champion, 2);
 });
 
 // ---------- 视图 ----------

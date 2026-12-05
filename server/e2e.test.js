@@ -20,6 +20,8 @@ function client(playerId) {
   c.next = () => new Promise((res) => c.waiters.push(res));
   return c;
 }
+// 每步都等两个客户端都收到新快照，否则下一步可能拿另一人的旧视图出牌
+const both = (...cs) => Promise.all(cs.map((c) => c.next()));
 
 test('端到端：两人联机打完一整局', { timeout: 30000 }, async () => {
   const server = await startServer();
@@ -30,7 +32,7 @@ test('端到端：两人联机打完一整局', { timeout: 30000 }, async () => 
     assert.ok((await b.emit('join', { code: created.code, name: '小红' })).ok);
     const bad = await b.emit('start', {});
     assert.equal(bad.ok, false, '非房主不能开局');
-    const started = a.next();
+    const started = both(a, b);
     assert.ok((await a.emit('start', {})).ok);
     await started;
 
@@ -48,7 +50,7 @@ test('端到端：两人联机打完一整局', { timeout: 30000 }, async () => 
         move = { type: 'play', card, target: ts[moves % Math.max(ts.length, 1)] };
       } else if (view.canSwap) move = { type: 'swapHand' };
       else move = { type: 'discard', card: hand[0] };
-      const upd = a.next();
+      const upd = both(a, b);
       const res = await cur.emit('move', { move });
       assert.ok(res.ok, `${JSON.stringify(move)} → ${res.error}`);
       await upd;
