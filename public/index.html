@@ -28,6 +28,7 @@
     <fieldset class="options">
       <label><input type="checkbox" id="opt-expansion"> 加入扩展「小猪选美」</label>
       <label><input type="checkbox" id="opt-blitz"> 闪电变体（4 张手牌）</label>
+      <label><input type="checkbox" id="opt-extra" checked> 出牌后可再弃一张（自创规则，推荐）</label>
       <label><input type="checkbox" id="opt-tournament" disabled> 锦标赛模式（需扩展）</label>
     </fieldset>
     <button id="create-btn" class="primary wide">创建房间</button>
@@ -54,11 +55,14 @@
     </div>
     <div class="corner right">
       <span id="piles" class="chip"></span>
+      <button id="emote-btn" class="small icon" title="快捷表情">💬</button>
       <button id="sound-btn" class="small icon" title="提示音">🔊</button>
       <button class="small icon rules-link" title="规则">？</button>
     </div>
     <div id="log"></div>
 
+    <div id="emote-pad" class="hidden"></div>
+    <div id="bubbles"></div>
     <div id="stage"></div>
 
     <footer id="hand-area">
@@ -71,6 +75,10 @@
           <button id="play-btn" class="primary big-btn">出牌</button>
           <button id="discard-btn" class="big-btn">弃牌</button>
           <button id="cancel-btn" class="ghost small">取消</button>
+        </div>
+        <div id="pass-row" class="side hidden">
+          <span>出过牌了，不弃了？</span>
+          <button id="pass-btn" class="primary">结束回合</button>
         </div>
         <div id="swap-row" class="side hidden">
           <span>手里的牌都用不了</span>

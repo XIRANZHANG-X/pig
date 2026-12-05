@@ -57,13 +57,13 @@ export function createGame(o) {
   }
   if (o.tournament && !o.expansion) throw new RuleError('锦标赛模式需要开启「小猪选美」扩展');
   const state = {
-    options: { expansion: !!o.expansion, blitz: !!o.blitz, tournament: !!o.tournament },
+    options: { expansion: !!o.expansion, blitz: !!o.blitz, tournament: !!o.tournament, extraDiscard: !!o.extraDiscard },
     seed: (o.seed ?? Math.floor(Math.random() * 2 ** 31)) | 0,
     players: names.map((name) => ({ name, active: true, pigs: [], hand: [], carrots: 0, stars: 0, awards: [] })),
     deck: [],
     discard: [],
     current: 0,
-    phase: 'playing', // playing | luckybird | roundOver | gameOver
+    phase: 'playing', // playing | luckybird | afterPlay（自创规则：出牌后可再弃一张）| roundOver | gameOver
     round: 0,
     tiebreak: false,
     roundWinner: null, // { player, kind: 'dirty' | 'pretty' }
@@ -359,7 +359,7 @@ function quit(state, me) {
     finish(state, w);
     return;
   }
-  if (wasCurrent && (state.phase === 'playing' || state.phase === 'luckybird')) {
+  if (wasCurrent && (state.phase === 'playing' || state.phase === 'luckybird' || state.phase === 'afterPlay')) {
     state.current = nextActive(state, me);
     state.phase = 'playing';
     state.events.push({ type: 'turn', current: state.current });
@@ -378,6 +378,7 @@ function takeFromHand(p, cardId) {
  *   { type: 'play',     player, card, target? }  打出一张牌
  *   { type: 'discard',  player, card }           不出牌，弃掉一张
  *   { type: 'swapHand', player }                 3 张都没效果：亮牌、全弃、重抽
+ *   { type: 'pass',     player }                 自创规则：出牌后不再弃牌，直接结束回合
  *   { type: 'nextRound' }                        锦标赛：开始下一局
  *   { type: 'quit',     player }                 中途退出（任何时候都可以）
  */
@@ -393,11 +394,15 @@ export function applyMove(prev, move) {
   }
   if (move.type === 'quit') { quit(state, move.player); return state; }
 
-  if (state.phase !== 'playing' && state.phase !== 'luckybird') throw new RuleError('这一局已经结束了');
+  if (!['playing', 'luckybird', 'afterPlay'].includes(state.phase)) throw new RuleError('这一局已经结束了');
   const me = move.player;
   if (me !== state.current) throw new RuleError('还没轮到你');
   const p = state.players[me];
   const bonus = state.phase === 'luckybird';
+  // 自创规则「出牌后可再弃一张」：出过牌后只能再弃一张，或者结束回合
+  if (state.phase === 'afterPlay' && move.type !== 'discard' && move.type !== 'pass') {
+    throw new RuleError('这回合已经出过牌了：可以再弃一张，或者结束回合');
+  }
 
   switch (move.type) {
     case 'play': {
@@ -430,6 +435,15 @@ export function applyMove(prev, move) {
         return state;
       }
       if (bonus && p.hand.length > 0) return state;
+      if (!bonus && state.options.extraDiscard && p.hand.length > 0) {
+        state.phase = 'afterPlay';
+        return state;
+      }
+      endTurn(state);
+      return state;
+    }
+    case 'pass': {
+      if (state.phase !== 'afterPlay') throw new RuleError('现在不能直接结束回合，先出一张牌或弃一张牌');
       endTurn(state);
       return state;
     }
@@ -471,7 +485,6 @@ export function viewFor(state, me) {
       hand: i === me ? p.hand : undefined,
     })),
     deckCount: state.deck.length,
-    discardTop: state.discard[state.discard.length - 1] ?? null,
     discardCount: state.discard.length,
     current: state.current,
     phase: state.phase,
@@ -480,13 +493,19 @@ export function viewFor(state, me) {
     roundWinner: state.roundWinner,
     champion: state.champion,
     tournament: state.tournament,
-    events: state.events,
+    events: state.events.map((e) => hideDiscard(e, me)),
     seq: state.seq || 0,
     gameId: state.gameId,
     dice: state.dice || null,
     canSwap: canSwapHand(state, me),
     playable: me >= 0 && state.players[me] ? playableCards(state, me) : [],
   };
+}
+
+/** 弃牌是暗弃：别人只知道弃了几张，不知道是什么（幸运鸟强制作废的除外）。 */
+function hideDiscard(e, me) {
+  if (e.type !== 'discard' || e.player === me || e.reason) return e;
+  return { ...e, cards: e.cards.map(() => null), hidden: true };
 }
 
 /** 卡牌守恒：牌堆 + 弃牌 + 手牌 + 场上附件 = 整副牌。测试和调试用。 */

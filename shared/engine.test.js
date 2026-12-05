@@ -533,3 +533,51 @@ test('随机对局 300 局：不出错、卡牌始终守恒、最终有人获胜
     assert.equal(s.phase, 'gameOver', `第 ${g} 局没有结束`);
   }
 });
+
+// ---------- 自创规则：出牌后可再弃一张 ----------
+test('自创规则：出牌后可以再弃一张，弃完才补牌、轮到下一位', () => {
+  let s = setup({ pigs: [[{}, {}], [{}, {}]], hands: [['mud', 'farmer', 'rain'], ['farmer']] });
+  s.options.extraDiscard = true;
+  s = play(s, 0, 'mud', T(0, 0));
+  assert.equal(s.phase, 'afterPlay');
+  assert.equal(s.current, 0);
+  assert.equal(s.players[0].hand.length, 2);
+  assert.throws(() => play(s, 0, 'rain'), /已经出过牌/);
+  assert.throws(() => applyMove(s, { type: 'swapHand', player: 0 }), /已经出过牌/);
+  s = applyMove(s, { type: 'discard', player: 0, card: 'farmer' });
+  assert.equal(s.phase, 'playing');
+  assert.equal(s.current, 1);
+  assert.equal(s.players[0].hand.length, 3);
+  assert.equal(countAllCards(s), total(s));
+});
+
+test('自创规则：出牌后也可以不弃，直接结束回合', () => {
+  let s = setup({ pigs: [[{}, {}], [{}, {}]], hands: [['mud', 'farmer', 'rain'], ['farmer']] });
+  s.options.extraDiscard = true;
+  assert.throws(() => applyMove(s, { type: 'pass', player: 0 }), /不能直接结束回合/);
+  s = play(s, 0, 'mud', T(0, 0));
+  s = applyMove(s, { type: 'pass', player: 0 });
+  assert.equal(s.current, 1);
+  assert.equal(s.players[0].hand.length, 3);
+});
+
+test('自创规则：不开时出牌后直接轮到下一位；出牌就赢时不再等弃牌', () => {
+  let s = setup({ pigs: [[{}, {}], [{}, {}]], hands: [['mud', 'farmer', 'rain'], ['farmer']] });
+  s = play(s, 0, 'mud', T(0, 0));
+  assert.equal(s.current, 1);
+  let w = setup({ pigs: [[{ dirty: true }, {}], [{}, {}]], hands: [['mud', 'farmer', 'rain'], ['farmer']] });
+  w.options.extraDiscard = true;
+  w = play(w, 0, 'mud', T(0, 1));
+  assert.notEqual(w.phase, 'afterPlay');
+});
+
+test('暗弃：别人只看到弃了一张，看不到是什么；自己看得到，亮牌换新大家都看得到', () => {
+  let s = setup({ pigs: [[{}, {}], [{}, {}]], hands: [['mud', 'farmer', 'rain'], ['farmer']] });
+  s = applyMove(s, { type: 'discard', player: 0, card: 'farmer' });
+  const mine = viewFor(s, 0).events.find((e) => e.type === 'discard');
+  const theirs = viewFor(s, 1).events.find((e) => e.type === 'discard');
+  assert.deepEqual(mine.cards, ['farmer']);
+  assert.deepEqual(theirs.cards, [null]);
+  assert.equal(theirs.hidden, true);
+  assert.equal(viewFor(s, 1).discardTop, undefined);
+});

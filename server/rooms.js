@@ -173,5 +173,5 @@ function cleanName(name) {
 
 function sanitizeOptions(o = {}) {
   const expansion = !!o.expansion;
-  return { expansion, blitz: !!o.blitz, tournament: expansion && !!o.tournament };
+  return { expansion, blitz: !!o.blitz, tournament: expansion && !!o.tournament, extraDiscard: !!o.extraDiscard };
 }

@@ -10,7 +10,7 @@ test('房间：创建、加入、房主开局、按座位出牌', () => {
   assert.throws(() => r.start(room.code, 'g'), /只有房主/);
   r.start(room.code, 'h');
   assert.equal(room.game.players.length, 2);
-  assert.deepEqual(room.options, { expansion: true, blitz: false, tournament: true });
+  assert.deepEqual(room.options, { expansion: true, blitz: false, tournament: true, extraDiscard: false });
 
   const snap = r.snapshot(room, 'g');
   assert.equal(snap.you, 1);

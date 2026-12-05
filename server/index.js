@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Rooms } from './rooms.js';
+import { EMOTES } from '../shared/emotes.js';
 
 // 掉线多久算离开：大厅里短一点，游戏中留时间给刷新、切后台
 const GRACE_LOBBY_MS = 30_000;
@@ -78,6 +79,20 @@ io.on('connection', (socket) => {
   on('start', () => rooms.start(socket.data.code, playerId));
   on('move', ({ move }) => rooms.move(socket.data.code, playerId, move));
   on('quit', () => exit());
+
+  // 快捷文字表情：只转发列表里的序号，同一个连接 1.2 秒内只能发一次
+  let lastEmote = 0;
+  socket.on('emote', (payload, ack) => {
+    const id = payload?.id;
+    const room = rooms.rooms.get(socket.data.code);
+    const seat = room ? room.seats.findIndex((s) => s.id === playerId && !s.left) : -1;
+    const ok = !!room && seat >= 0 && Number.isInteger(id) && id >= 0 && id < EMOTES.length && Date.now() - lastEmote > 1200;
+    if (ok) {
+      lastEmote = Date.now();
+      for (const s of io.of('/').sockets.values()) if (s.data.code === room.code) s.emit('emote', { seat, id });
+    }
+    if (typeof ack === 'function') ack({ ok });
+  });
 
   socket.on('disconnect', () => {
     const code = socket.data.code;

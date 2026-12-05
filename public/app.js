@@ -3,6 +3,7 @@ import { FarmScene } from './scene.js';
 import { artUrl, playVariant } from './cardart.js';
 import { CARD_BY_ID } from '/shared/cards.js';
 import { legalTargets, explainNoEffect } from '/shared/engine.js';
+import { EMOTES } from '/shared/emotes.js';
 
 const $ = (id) => document.getElementById(id);
 const ICON = {
@@ -32,7 +33,7 @@ let handKey = '';         // 手牌内容没变时不重建 DOM，选中动画�
 const abandoned = new Set();
 const rulesShown = new Set(); // 每个房间只在第一局开局时自动弹规则 // 刚退出的房间：路上迟到的快照直接丢掉
 
-const isLive = (g) => g && (g.phase === 'playing' || g.phase === 'luckybird');
+const isLive = (g) => g && ['playing', 'luckybird', 'afterPlay'].includes(g.phase);
 let intro = false; // 开局掷骰子还没播完：先别亮「轮到你了」，免得剧透谁先手
 const isMyTurn = (g) => !intro && isLive(g) && g.current === snap?.you;
 const nameOf = (g, i) => (i === snap?.you ? '你' : g.players[i]?.name ?? '?');
@@ -162,6 +163,7 @@ function stageEvent(e, g) {
       break;
     case 'discard':
       for (const c of e.cards) {
+        if (!c) { stage.push(playedNode(null, `${nameOf(g, e.player)}弃掉了一张牌`, '弃的是什么，只有本人知道', true), 1100); continue; }
         stage.push(playedNode(c, `${nameOf(g, e.player)}弃掉了「${CARD_BY_ID[c].name_zh}」`, e.reason === 'luckybird' ? '多余的幸运鸟作废' : null, true), e.player === me ? 700 : 1100);
       }
       break;
@@ -225,9 +227,13 @@ $('opt-expansion').addEventListener('change', () => {
   $('opt-tournament').disabled = !$('opt-expansion').checked;
   if (!$('opt-expansion').checked) $('opt-tournament').checked = false;
 });
+const lobbyOptions = () => ({
+  expansion: $('opt-expansion').checked, blitz: $('opt-blitz').checked,
+  tournament: $('opt-tournament').checked, extraDiscard: $('opt-extra').checked,
+});
 $('create-btn').onclick = () => {
   const name = myName(); if (!name) return;
-  const options = { expansion: $('opt-expansion').checked, blitz: $('opt-blitz').checked, tournament: $('opt-tournament').checked };
+  const options = lobbyOptions();
   abandoned.clear();
   send('create', { name, options }).then((res) => store.set('room', res.code)).catch((e) => toast(e.message, 'warn'));
 };
@@ -329,6 +335,9 @@ $('discard-btn').onclick = () => {
     .catch((e) => { toast(e.message, 'warn'); shakeSelected(); });
 };
 $('cancel-btn').onclick = () => setSelected(null);
+$('pass-btn').onclick = () => {
+  send('move', { move: { type: 'pass' } }).then(() => setSelected(null)).catch((e) => toast(e.message, 'warn'));
+};
 $('swap-btn').onclick = () => {
   send('move', { move: { type: 'swapHand' } }).then(() => setSelected(null)).catch((e) => toast(e.message, 'warn'));
 };
@@ -389,7 +398,8 @@ function renderStatus(g) {
   if (intro) { s.textContent = '🎲 掷骰子决定谁先出牌…'; return; }
   if (isMyTurn(g)) {
     s.classList.add('mine');
-    s.textContent = g.phase === 'luckybird' ? `🐦 幸运鸟：剩下的 ${g.players[snap.you].hand.length} 张也要出` : '🐷 轮到你了！';
+    s.textContent = g.phase === 'luckybird' ? `🐦 幸运鸟：剩下的 ${g.players[snap.you].hand.length} 张也要出`
+      : g.phase === 'afterPlay' ? '🗑️ 要不要再弃一张？' : '🐷 轮到你了！';
     return;
   }
   const seat = snap.seats[g.current];
@@ -409,7 +419,7 @@ function renderWaiting() {
     $('seat-list').appendChild(li);
   });
   const o = snap.options;
-  $('opt-summary').textContent = '规则：' + [o.expansion ? '基础 + 小猪选美' : '基础版', o.blitz ? '闪电变体（4 张手牌）' : '', o.tournament ? '锦标赛' : ''].filter(Boolean).join(' · ');
+  $('opt-summary').textContent = '规则：' + [o.expansion ? '基础 + 小猪选美' : '基础版', o.blitz ? '闪电变体（4 张手牌）' : '', o.tournament ? '锦标赛' : '', o.extraDiscard ? '出牌后可再弃一张（自创）' : ''].filter(Boolean).join(' · ');
   let note = '';
   if (snap.previousGameOver) note = '上一局刚结束，等房主开新的一局。';
   else if (!snap.isHost) note = '等待房主开始游戏…';
@@ -446,7 +456,11 @@ function renderHand() {
   let targets = [];
   let hint = '';
   if (myTurn && !card) {
-    hint = g.phase === 'luckybird' ? '能打出的牌必须打出，用不了的才弃掉' : '选一张牌，然后点「出牌」或「弃牌」';
+    hint = g.phase === 'luckybird' ? '能打出的牌必须打出，用不了的才弃掉'
+      : g.phase === 'afterPlay' ? '已经出过牌了：可以再选一张弃掉，或者点「结束回合」'
+      : g.options.extraDiscard ? '选一张牌出牌（出完还能再弃一张），或者直接弃一张' : '选一张牌，然后点「出牌」或「弃牌」';
+  } else if (card && g.phase === 'afterPlay') {
+    hint = `「${CARD_BY_ID[card].name_zh}」：出过牌了，这一张只能弃掉`;
   } else if (card) {
     const c = CARD_BY_ID[card];
     targets = legalTargets(g, snap.you, card);
@@ -456,6 +470,8 @@ function renderHand() {
   scene.setHighlights(targets);
   show('actions', !!card);
   show('swap-row', myTurn && !card && g.phase === 'playing' && !!g.canSwap);
+  show('pass-row', myTurn && !card && g.phase === 'afterPlay');
+  $('play-btn').classList.toggle('hidden', g?.phase === 'afterPlay');
 }
 
 function renderResult(g) {
@@ -499,7 +515,7 @@ function logEvent(e, g) {
   switch (e.type) {
     case 'roundStart': text = `第 ${e.round} 局开始，${n(e.current)}先出牌`; break;
     case 'play': text = `${n(e.player)}打出「${CARD_BY_ID[e.card].name_zh}」：${effectText(e, g)}`; break;
-    case 'discard': text = `${n(e.player)}弃掉了 ${e.cards.map((c) => `「${CARD_BY_ID[c].name_zh}」`).join('')}` + (e.reason === 'luckybird' ? '（多余的幸运鸟）' : ''); break;
+    case 'discard': text = e.hidden ? `${n(e.player)}弃掉了 ${e.cards.length} 张牌` : `${n(e.player)}弃掉了 ${e.cards.map((c) => `「${CARD_BY_ID[c].name_zh}」`).join('')}` + (e.reason === 'luckybird' ? '（多余的幸运鸟）' : ''); break;
     case 'swap': text = `${n(e.player)}亮牌：${e.cards.map((c) => CARD_BY_ID[c].name_zh).join('、')}，全部换新`; break;
     case 'reshuffle': text = '牌堆用完了，弃牌堆洗成新牌堆'; break;
     case 'quit': text = `${g.players[e.player].name} 退出了游戏`; break;
@@ -521,12 +537,41 @@ function toast(text, kind) {
   toastTimer = setTimeout(() => hide('toast'), kind === 'warn' ? 3600 : 2200);
 }
 
+// ---------- 快捷文字表情 ----------
+EMOTES.forEach((text, id) => {
+  const b = el('button', 'small', text);
+  b.onclick = () => {
+    hide('emote-pad');
+    socket.timeout(5000).emit('emote', { id }, (err, res) => { if (!err && res && !res.ok) toast('发得太快了，歇一下'); });
+  };
+  $('emote-pad').appendChild(b);
+});
+$('emote-btn').onclick = (e) => { e.stopPropagation(); $('emote-pad').classList.toggle('hidden'); };
+document.addEventListener('pointerdown', (e) => {
+  if (!$('emote-pad').contains(e.target) && e.target !== $('emote-btn')) hide('emote-pad');
+});
+socket.on('emote', ({ seat, id }) => {
+  const g = snap?.game;
+  const text = EMOTES[id];
+  if (!g || !text) return;
+  const who = seat === snap.you ? '你' : g.players[seat]?.name ?? '';
+  const pos = scene.labelScreen(seat);
+  if (!pos) { toast(`${who}：${text}`); return; }
+  const b = el('div', 'bubble', text);
+  b.style.left = `${pos.x}px`;
+  b.style.top = `${pos.y - 26}px`;
+  $('bubbles').appendChild(b);
+  setTimeout(() => { b.classList.add('leaving'); setTimeout(() => b.remove(), 320); }, 2600);
+  const line = el('p', null, `💬 ${who}：${text}`);
+  $('log').prepend(line);
+});
+
 // ---------- 规则说明（按这一桌的模式和扩展显示对应规则） ----------
 function rulesHtml(o = {}) {
   const cards = Object.values(CARD_BY_ID).filter((c) => o.expansion || c.set === 'base');
   const pigs = o.expansion ? '每人 <b>3</b> 只猪' : '2 人每人 <b>5</b> 只猪，3 人 <b>4</b> 只，4 人 <b>3</b> 只';
   const hand = o.blitz ? 4 : 3;
-  const mode = [o.expansion ? '基础 + 扩展「小猪选美」' : '基础版', o.blitz ? '闪电变体' : '', o.tournament ? '锦标赛' : ''].filter(Boolean).join(' · ');
+  const mode = [o.expansion ? '基础 + 扩展「小猪选美」' : '基础版', o.blitz ? '闪电变体' : '', o.tournament ? '锦标赛' : '', o.extraDiscard ? '自创：出牌后可再弃一张' : ''].filter(Boolean).join(' · ');
   return `
 <p class="mode-tag">本桌规则：${mode}</p>
 <h3>🎯 怎么赢</h3>
@@ -534,7 +579,8 @@ function rulesHtml(o = {}) {
 <h3>🃏 开局</h3>
 <p>${pigs}，开始都是干净的。每人 <b>${hand}</b> 张手牌。大家掷骰子，点数最大的人先出牌，之后按<b>顺时针</b>轮流。</p>
 <h3>🔁 每个回合</h3>
-<p>选一张牌，点<b>「出牌」</b>或<b>「弃牌」</b>，然后自动摸回 ${hand} 张。需要目标的牌，点一只发光的猪。没有效果的牌不能打出，只能弃掉（点出牌会告诉你原因）。手里的牌<b>全都用不了</b>时，可以亮牌全部换新。</p>
+<p>选一张牌，点<b>「出牌」</b>或<b>「弃牌」</b>，然后自动摸回 ${hand} 张。需要目标的牌，点一只发光的猪。没有效果的牌不能打出，只能弃掉（点出牌会告诉你原因）。手里的牌<b>全都用不了</b>时，可以亮牌全部换新。弃牌是<b>暗弃</b>：别人只看到你弃了一张，看不到是什么。</p>
+${o.extraDiscard ? `<h3>✂️ 自创规则：出牌后可再弃一张</h3><p>出完一张牌后，还可以<b>再弃一张</b>不想要的牌，也可以直接点「结束回合」；不想出牌时也可以只弃一张。回合结束时补满手牌。<br><small>这条不是官方规则，是本作加的。开房时不勾「出牌后可再弃一张」，就按官方规则：每回合出牌或弃牌二选一。</small></p>` : ''}
 ${o.blitz ? `<h3>⚡ 闪电变体</h3><p>手牌从 3 张变成 <b>4</b> 张，节奏更快。</p>` : ''}
 <h3>📖 卡牌</h3>
 <dl class="rule-cards">${cards.map((c) => `<div><img src="${artUrl(c.id)}" alt=""><dt>${c.name_zh} <small>×${c.count}</small></dt><dd>${c.text_zh}</dd></div>`).join('')}</dl>
@@ -550,7 +596,7 @@ function openRules(options, start = false) {
   showEl('rules');
 }
 for (const a of document.querySelectorAll('.rules-link')) {
-  a.onclick = (e) => { e.preventDefault(); openRules(snap?.options || { expansion: $('opt-expansion').checked, blitz: $('opt-blitz').checked, tournament: $('opt-tournament').checked }); };
+  a.onclick = (e) => { e.preventDefault(); openRules(snap?.options || lobbyOptions()); };
 }
 $('rules-close').onclick = () => { hide('rules'); if (stage.hold) stage.resume(); };
 

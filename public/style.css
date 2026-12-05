@@ -138,7 +138,7 @@ input:focus { outline: none; border-color: var(--accent); }
   position: absolute; left: calc(100% + 20px); bottom: 6px; width: 150px;
   display: flex; flex-direction: column; align-items: stretch; gap: 10px;
 }
-#swap-row span { font-weight: 700; color: var(--muted); font-size: 15px; }
+#pass-row span, #swap-row span { font-weight: 700; color: var(--muted); font-size: 15px; }
 @media (max-width: 900px) {
   .side { position: static; width: auto; flex-direction: row; justify-content: center; align-items: center; margin-top: 8px; }
 }
@@ -218,3 +218,24 @@ input:focus { outline: none; border-color: var(--accent); }
 .die-cell.tie { background: #ffd9e6; }
 .dice-foot { min-height: 24px; margin-top: 10px; font-weight: 700; color: var(--mud); }
 @keyframes wobble { 0% { transform: rotate(-12deg); } 50% { transform: rotate(12deg); } 100% { transform: rotate(-12deg); } }
+
+/* 快捷文字表情 */
+#emote-pad {
+  position: fixed; top: 64px; right: 14px; z-index: 30; display: grid; grid-template-columns: repeat(2, auto); gap: 6px;
+  background: rgba(255, 250, 240, .97); border: 3px solid var(--ink); border-radius: 16px; padding: 10px; box-shadow: var(--shadow);
+}
+#emote-pad button { font-size: 15px; padding: 6px 12px; }
+.bubble {
+  position: fixed; z-index: 25; transform: translate(-50%, -100%); background: #fff; border: 3px solid var(--ink);
+  border-radius: 16px; padding: 6px 14px; font-weight: 800; font-size: 17px; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 4px 0 var(--ink); animation: bubble-pop .3s cubic-bezier(.2, 1.6, .4, 1) both;
+}
+@keyframes bubble-pop {
+  from { transform: translate(-50%, -100%) scale(.4); opacity: 0; }
+  to { transform: translate(-50%, -100%) scale(1); opacity: 1; }
+}
+.bubble::after {
+  content: ''; position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%);
+  border: 8px solid transparent; border-top-color: var(--ink);
+}
+.bubble.leaving { opacity: 0; transition: opacity .3s; }

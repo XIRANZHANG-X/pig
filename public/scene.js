@@ -23,6 +23,26 @@ function artTex(url) {
   return texCache.get(url);
 }
 
+// 暗弃的牌：只给别人看牌背
+let backTexture = null;
+function cardBackTex() {
+  if (backTexture) return backTexture;
+  const c = document.createElement('canvas');
+  c.width = 240; c.height = 320;
+  const g = c.getContext('2d');
+  g.fillStyle = '#7a4a2a'; g.fillRect(0, 0, 240, 320);
+  g.strokeStyle = '#f4d9b0'; g.lineWidth = 10; g.strokeRect(14, 14, 212, 292);
+  g.fillStyle = '#f7a8c0';
+  g.beginPath(); g.ellipse(120, 160, 62, 52, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#e07a98';
+  g.beginPath(); g.ellipse(120, 172, 26, 18, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#7a4a2a';
+  for (const x of [110, 130]) { g.beginPath(); g.ellipse(x, 172, 5, 7, 0, 0, Math.PI * 2); g.fill(); }
+  backTexture = new THREE.CanvasTexture(c);
+  backTexture.colorSpace = THREE.SRGBColorSpace;
+  return backTexture;
+}
+
 function disposeFarms(farms) {
   const geometries = new Set();
   const materials = new Set();
@@ -381,7 +401,7 @@ export class FarmScene {
 
   updateFarmLabels(view) {
     if (!view) return;
-    const playing = view.phase === 'playing' || view.phase === 'luckybird';
+    const playing = ['playing', 'luckybird', 'afterPlay'].includes(view.phase);
     view.players.forEach((player, index) => {
       const farm = this.farms[index];
       if (!farm) return;
@@ -440,8 +460,19 @@ export class FarmScene {
     }
   }
 
+  /** 某位玩家名牌在屏幕上的位置（给文字表情气泡用）。 */
+  labelScreen(index) {
+    const farm = this.farms[index];
+    if (!farm || !farm.group.visible) return null;
+    const v = new THREE.Vector3();
+    farm.label.getWorldPosition(v);
+    v.project(this.camera);
+    if (v.z > 1) return null;
+    return { x: (v.x + 1) / 2 * this.width, y: (1 - v.y) / 2 * this.height };
+  }
+
   cardSprite(card, n = 0) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: artTex(artUrl(card, n)), depthTest: false, transparent: true, toneMapped: false }));
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: card ? artTex(artUrl(card, n)) : cardBackTex(), depthTest: false, transparent: true, toneMapped: false }));
     s.renderOrder = 12;
     return s;
   }
