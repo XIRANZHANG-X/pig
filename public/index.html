@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>泥潭农场</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- 大厅：取昵称、建房 / 进房 -->
+  <section id="lobby" class="panel center">
+    <h1>泥潭农场</h1>
+    <p class="sub">2–4 人在线卡牌桌游 · 先把自家的猪全弄脏（或全打扮漂亮）的农场主获胜</p>
+    <label>你的昵称<input id="name" maxlength="12" placeholder="农场主昵称" autocomplete="off"></label>
+    <div class="row">
+      <input id="code" maxlength="4" placeholder="房间码" autocomplete="off" class="code-input">
+      <button id="join-btn">加入房间</button>
+    </div>
+    <div class="divider">或者</div>
+    <fieldset class="options">
+      <label><input type="checkbox" id="opt-expansion"> 加入扩展「小猪选美」</label>
+      <label><input type="checkbox" id="opt-blitz"> 闪电变体（4 张手牌）</label>
+      <label><input type="checkbox" id="opt-tournament" disabled> 锦标赛模式（需扩展）</label>
+    </fieldset>
+    <button id="create-btn" class="primary">创建房间</button>
+    <p class="hint"><a href="#" id="rules-link">规则说明</a></p>
+  </section>
+
+  <!-- 等待室 -->
+  <section id="waiting" class="panel center hidden">
+    <h2>房间码 <span id="room-code" class="code"></span></h2>
+    <p class="sub">把房间码发给朋友，2–4 人即可开局</p>
+    <ul id="seat-list"></ul>
+    <p id="opt-summary" class="sub"></p>
+    <button id="start-btn" class="primary">开始游戏</button>
+    <p id="wait-host" class="sub hidden">等待房主开始…</p>
+    <button id="leave-btn" class="link">离开房间</button>
+  </section>
+
+  <!-- 游戏 HUD -->
+  <section id="hud" class="hidden">
+    <header id="topbar">
+      <span id="hud-code" class="code small"></span>
+      <span id="turn"></span>
+      <span id="piles"></span>
+    </header>
+    <div id="toast" class="hidden"></div>
+    <div id="log"></div>
+    <footer id="hand-area">
+      <div id="hint"></div>
+      <div id="hand"></div>
+      <div id="actions">
+        <button id="play-btn" class="primary hidden">打出</button>
+        <button id="discard-btn" class="hidden">弃掉这张</button>
+        <button id="swap-btn" class="hidden">亮牌换手牌</button>
+        <button id="cancel-btn" class="link hidden">取消</button>
+      </div>
+    </footer>
+  </section>
+
+  <!-- 结束 -->
+  <section id="result" class="panel center hidden">
+    <h2 id="result-title"></h2>
+    <p id="result-sub" class="sub"></p>
+    <ul id="score-list"></ul>
+    <button id="again-btn" class="primary"></button>
+    <button id="exit-btn" class="link">回到大厅</button>
+  </section>
+
+  <!-- 规则 -->
+  <section id="rules" class="panel center hidden">
+    <h2>怎么玩</h2>
+    <div id="rules-body"></div>
+    <button id="rules-close" class="primary">知道了</button>
+  </section>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
