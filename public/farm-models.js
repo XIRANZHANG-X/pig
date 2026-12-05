@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cloneFarmAsset } from './farm-glb.js';
 
 const palette = {
   field: 0x749356, meadow: 0x91ad60, grassLight: 0xa7bb70, moss: 0x617a4c,
@@ -419,7 +420,7 @@ function tint(material, clean, dirty) {
   return { material, clean: new THREE.Color(clean), dirty: new THREE.Color(dirty) };
 }
 
-export function buildPig() {
+function buildProceduralPig() {
   const group = new THREE.Group();
   group.name = 'Pig';
   const skin = paint(palette.pig, { roughness: 0.70 });
@@ -497,7 +498,7 @@ export function buildPig() {
   return { group, tail, setDirty, setWet };
 }
 
-export function buildBarn() {
+function buildProceduralBarn() {
   const group = new THREE.Group();
   group.name = 'Timber shelter';
   const structure = new THREE.Group();
@@ -623,7 +624,7 @@ function parasol(parent) {
   parent.add(pole);
 }
 
-export function buildPrettyKit() {
+function buildPrettyKit() {
   const group = new THREE.Group();
   group.name = 'Pageant costume';
   const bow = new THREE.Group();
@@ -670,4 +671,165 @@ export function buildPrettyKit() {
   parasol(group);
   batchRepeatedMeshes(group);
   return group;
+}
+
+function makePigCoat(model, muddyModel) {
+  const skin = model.getObjectByProperty('isMesh', true);
+  const muddy = muddyModel.getObjectByProperty('isMesh', true);
+  if (!skin?.material.map || !muddy?.material.map) return null;
+
+  const material = skin.material.clone();
+  material.userData.farmShared = false;
+  skin.geometry.computeBoundingBox();
+  const { min, max } = skin.geometry.boundingBox;
+  const amount = { value: 0 };
+  const uniformHeight = { value: new THREE.Vector2(min.y, max.y - min.y) };
+  const muddyMap = { value: muddy.material.map };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.farmMudAmount = amount;
+    shader.uniforms.farmCoatHeight = uniformHeight;
+    shader.uniforms.farmMuddyMap = muddyMap;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `
+      #include <common>
+      uniform vec2 farmCoatHeight;
+      varying float vFarmCoatY;
+    `).replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vFarmCoatY = (position.y - farmCoatHeight.x) / farmCoatHeight.y;
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+      #include <common>
+      uniform float farmMudAmount;
+      uniform sampler2D farmMuddyMap;
+      varying float vFarmCoatY;
+    `).replace('#include <map_fragment>', `
+      vec4 pinkCoat = texture2D(map, vMapUv);
+      vec4 muddyCoat = texture2D(farmMuddyMap, vMapUv);
+      float edge = farmMudAmount * 1.5 - 0.25;
+      float coverage = smoothstep(vFarmCoatY - 0.20, vFarmCoatY + 0.20, edge);
+      diffuseColor *= mix(pinkCoat, muddyCoat, coverage);
+    `);
+  };
+  material.customProgramCacheKey = () => 'farm-pig-coat';
+  skin.material = material;
+  const roughness = material.roughness;
+  return { amount, setWet(wet) { material.roughness = Math.max(0.19, roughness - wet * 0.28); } };
+}
+
+export function buildPig() {
+  const group = new THREE.Group();
+  const fallback = buildProceduralPig();
+  const fallbackCostume = buildPrettyKit();
+  fallback.group.add(fallbackCostume);
+  group.add(fallback.group);
+  const costumes = new Map();
+  let base, coat;
+  let dirty = 0, wet = 0;
+
+  function setDirty(amount) {
+    dirty = THREE.MathUtils.clamp(amount, 0, 1);
+    if (coat) coat.amount.value = dirty;
+    if (fallback.group.visible) fallback.setDirty(dirty);
+  }
+
+  function setWet(amount) {
+    wet = amount;
+    coat?.setWet(wet);
+    if (fallback.group.visible) fallback.setWet(wet);
+  }
+
+  function setAppearance(state) {
+    let visible;
+    if (state.pretty) {
+      const key = state.barn ? 'pigPrettyInside' : 'pigPrettyOutside';
+      visible = costumes.get(key);
+      if (!visible) {
+        visible = cloneFarmAsset(key);
+        if (visible) { costumes.set(key, visible); group.add(visible); }
+      }
+    } else {
+      if (!base) {
+        const clean = cloneFarmAsset('pigClean');
+        const muddy = clean && cloneFarmAsset('pigDirty');
+        if (muddy) coat = makePigCoat(clean, muddy);
+        if (coat) { base = clean; group.add(base); }
+      }
+      visible = base;
+    }
+    if (base) base.visible = base === visible;
+    for (const costume of costumes.values()) costume.visible = costume === visible;
+    fallback.group.visible = !visible;
+    fallbackCostume.visible = state.pretty;
+    group.userData.farmAsset = visible?.name ?? null;
+    setDirty(state.dirty && !state.pretty ? 1 : 0);
+    setWet(wet);
+  }
+
+  return { group, tail: fallback.tail, setDirty, setWet, setAppearance };
+}
+
+export function buildBarn() {
+  const group = new THREE.Group();
+  const fallback = buildProceduralBarn();
+  const imported = new THREE.Group();
+  imported.position.z = -0.58;
+  group.add(fallback.group, imported);
+  const variants = new Map();
+  const scorchMaterials = new Set();
+  let state = { rod: false, lock: false };
+  let active, scorched;
+
+  function variant(key) {
+    let model = variants.get(key);
+    if (model) return model;
+    model = cloneFarmAsset(key);
+    if (!model) return null;
+    if (key === 'barnBurnt') model.traverse((part) => {
+      if (!part.isMesh) return;
+      const material = part.material.clone();
+      material.userData.farmShared = false;
+      part.material = material;
+      scorchMaterials.add(material);
+    });
+    variants.set(key, model);
+    imported.add(model);
+    return model;
+  }
+
+  function sync() {
+    const key = state.lock ? (state.rod ? 'barnLockedRod' : 'barnLocked') : (state.rod ? 'barnRod' : 'barnOpen');
+    active = scorched || variant(key);
+    for (const model of variants.values()) model.visible = model === active;
+    fallback.group.visible = !active;
+    fallback.rod.visible = state.rod;
+    fallback.planks.visible = state.lock;
+    group.userData.farmAsset = active?.name ?? null;
+  }
+
+  function setScorchOpacity(opacity) {
+    for (const material of scorchMaterials) {
+      const transparent = opacity < 1;
+      if (material.transparent !== transparent) {
+        material.transparent = transparent;
+        material.depthWrite = !transparent;
+        material.needsUpdate = true;
+      }
+      material.opacity = opacity;
+    }
+  }
+
+  return {
+    group,
+    get roofHit() { return active?.getObjectByName('roofHit') || fallback.roofHit; },
+    get tip() { return active?.getObjectByName('rodTip') || fallback.tip; },
+    get fenceFront() { return active?.getObjectByName('fenceFront') || fallback.planks; },
+    setAppearance(appearance) { state = appearance; sync(); },
+    setScorched(on) {
+      scorched = on ? variant('barnBurnt') : null;
+      if (!scorched) setScorchOpacity(1);
+      sync();
+      return Boolean(scorched);
+    },
+    setScorchOpacity,
+  };
 }

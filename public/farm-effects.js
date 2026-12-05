@@ -337,7 +337,13 @@ function lightning(scene, target, settle) {
   const model = target.barn.group;
   const position = model.position.clone(), scale = model.scale.clone(), rotation = model.rotation.clone();
   let committed = false, flinched = false;
-  const resetModel = () => { model.position.copy(position); model.scale.copy(scale); model.rotation.copy(rotation); };
+  let checkedScorch = false, hasScorch = false;
+  const resetModel = () => {
+    if (hasScorch) target.barn.setScorched(false);
+    model.position.copy(position);
+    model.scale.copy(scale);
+    model.rotation.copy(rotation);
+  };
   run(scene, target.slot, root, ACTION_TIMING.lightning, (t) => {
     const stormAmount = ramp(t, 0, 0.36) * (1 - ramp(t, 1.5, 2.24));
     storm.mat.opacity = stormAmount * 0.98;
@@ -362,6 +368,11 @@ function lightning(scene, target, settle) {
       puff.position.set((rand(i + 51) - 0.5) * 1.52 + age * 0.55, point.y - 0.40 + age * 2.65, point.z + (rand(i + 57) - 0.5) * 1.46 - age * 0.41);
       puff.scale.setScalar(0.19 + age * 0.57);
     }
+    if (!checkedScorch && t >= 0.55) {
+      checkedScorch = true;
+      hasScorch = target.barn.setScorched(true);
+    }
+    // The damaged branch asset stays standing. Smoke covers its removal when the play resolves.
     const collapse = ramp(t, 1.38, 1.92);
     for (const [i, { plume, x, z }] of flames.entries()) {
       plume.visible = burn > 0.02;
@@ -371,9 +382,13 @@ function lightning(scene, target, settle) {
     }
     if (!flinched && t >= 0.43) { flinched = true; target.bounce = 1; }
     if (!committed) {
-      model.rotation.z = rotation.z + collapse * -0.27 + struck * 0.035;
-      model.position.y = position.y - collapse * 0.29;
-      model.scale.set(scale.x * mix(1, 0.82, collapse), scale.y * (1 - 0.88 * collapse), scale.z);
+      if (hasScorch) {
+        target.barn.setScorchOpacity(1 - ramp(t, 1.65, 1.93));
+      } else {
+        model.rotation.z = rotation.z + collapse * -0.27 + struck * 0.035;
+        model.position.y = position.y - collapse * 0.29;
+        model.scale.set(scale.x * mix(1, 0.82, collapse), scale.y * (1 - 0.88 * collapse), scale.z);
+      }
       if (t >= 1.93) { committed = true; resetModel(); settle(); }
     }
   }, resetModel);
@@ -500,7 +515,8 @@ function farmer(scene, target, settle) {
 
 function lock(scene, target, settle) {
   const root = new THREE.Group();
-  const point = under(target.slot, target.barn.planks, new THREE.Vector3(0, 0.94, 1.08));
+  const point = under(target.slot, target.barn.fenceFront, new THREE.Vector3(0, 0.94, 1.08));
+  const rails = Boolean(target.barn.group.userData.farmAsset);
   const timber = clay(paint.timber), metal = clay(paint.iron, { metalness: 0.58 });
   const planks = [-1, 1].map((side) => {
     const plank = box(root, timber, 0, 0, 0, 2.10, 0.19, 0.11);
@@ -522,7 +538,8 @@ function lock(scene, target, settle) {
       plank.position.copy(point);
       plank.position.x += side * (1 - enter) * 1.48;
       plank.position.z += 0.11 + (1 - enter) * 0.54;
-      plank.rotation.z = side * (0.59 + (1 - enter) * 0.96);
+      if (rails) plank.position.y += side * 0.16;
+      plank.rotation.z = side * ((rails ? 0 : 0.59) + (1 - enter) * 0.96);
       plank.scale.setScalar(Math.max(0.01, ramp(t, 0.02, 0.25)));
     }
     const strikeA = Math.exp(-((t - 0.49) ** 2) / 0.0028);

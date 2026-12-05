@@ -4,7 +4,9 @@
 
 **在线游玩：** https://pig-285750882391.asia-southeast1.run.app
 
-![游戏画面](docs/images/gameplay.jpg)
+![四人对局中的 3D 农场、小猪和猪棚](docs/images/gameplay.jpg)
+
+小猪会随出牌变脏、洗净或换装。猪棚也会显示围栏、避雷针和被雷击后的焦痕。
 
 ## 怎么开始
 
@@ -13,7 +15,7 @@
 3. 2–4 人到齐后，房主点「开始游戏」。
 4. 开局大家掷骰子，点数最大的人先出牌，之后顺时针轮流。
 
-![掷骰子决定先手](docs/images/dice.jpg)
+![四位玩家掷骰子决定先手](docs/images/dice.jpg)
 
 ## 玩法
 

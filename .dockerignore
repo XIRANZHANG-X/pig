@@ -4,4 +4,4 @@ node_modules
 docs
 **/*.test.js
 # 卡面原图（每张 ~750KB）只留在仓库里，游戏用的是压缩后的 public/cards
-public/assets
+public/assets/cards

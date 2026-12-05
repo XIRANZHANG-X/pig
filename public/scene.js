@@ -1,8 +1,9 @@
 // 桌面沙盘负责呈现服务器快照。卡牌规则和文字由原有界面处理。
 import * as THREE from 'three';
 import { artUrl, playVariant } from './cardart.js';
-import { buildBarnyard, buildPaddock, buildPig, buildBarn, buildPrettyKit } from './farm-models.js';
+import { buildBarnyard, buildPaddock, buildPig, buildBarn } from './farm-models.js';
 import { ACTION_TIMING, playFarmAction } from './farm-effects.js';
+import { preloadFarmAssets } from './farm-glb.js';
 
 const HIT_AT = 0.9;
 const SPACING = 2.55;
@@ -98,6 +99,7 @@ export class FarmScene {
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
+    this.pickCenter = new THREE.Vector3();
     this.hand = document.getElementById('hand-area');
     canvas.addEventListener('pointerdown', (e) => this.handlePick(e));
     canvas.addEventListener('pointermove', (e) => this.handleHover(e));
@@ -110,6 +112,10 @@ export class FarmScene {
     this.resize();
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.tick());
+    preloadFarmAssets(() => {
+      this.modelsPending = true;
+      if (!this.busy) this.refreshModels();
+    });
   }
 
   get busy() { return this.presenting || this.frames.length > 0; }
@@ -246,15 +252,13 @@ export class FarmScene {
 
       const pig = buildPig();
       const barn = buildBarn();
-      const pretty = buildPrettyKit();
-      pig.group.add(pretty);
       slot.add(pig.group, barn.group);
       const hit = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 3, 16), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.set(0, 1.5, 0.48);
+      hit.position.set(0, 1.25, 0.74);
       hit.userData = { player: index, pig: j };
       slot.add(hit);
       this.pickables.push(hit);
-      return { slot, ring, pig, barn, pretty, state: null, bounce: 0, hop: 0 };
+      return { slot, ring, pig, barn, state: null, bounce: 0, hop: 0 };
     });
 
     this.scene.add(group);
@@ -312,6 +316,7 @@ export class FarmScene {
 
   playNextFrame() {
     if (this.presenting) return;
+    this.refreshModels();
     while (this.frames.length) {
       const view = this.frames.shift();
       const event = view.events?.find((e) => e.type === 'play');
@@ -394,13 +399,17 @@ export class FarmScene {
   }
 
   applyPig(o, state) {
-    o.pig.setDirty(state.dirty && !state.pretty ? 1 : 0);
+    o.pig.setAppearance(state);
+    o.barn.setAppearance(state);
     o.barn.group.visible = state.barn;
-    o.barn.rod.visible = state.rod;
-    o.barn.planks.visible = state.lock;
-    o.pretty.visible = state.pretty;
     o.pig.group.position.z = state.barn ? 0.63 : 0.78;
     o.state = state;
+  }
+
+  refreshModels() {
+    if (!this.modelsPending) return;
+    this.modelsPending = false;
+    for (const row of this.pigObjs) for (const o of row) if (o.state) this.applyPig(o, o.state);
   }
 
   setHighlights(targets) {
@@ -484,8 +493,18 @@ export class FarmScene {
     this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.pickables, false);
-    const hit = hits.find(({ object }) => this.farms[object.userData.player].group.visible);
-    return hit?.object.userData ?? null;
+    let target = null;
+    let distance = Infinity;
+    // On the side farms, the projected hit areas of front and rear pigs overlap.
+    for (const { object } of hits) {
+      if (!this.farms[object.userData.player].group.visible) continue;
+      const center = this.pickCenter.setFromMatrixPosition(object.matrixWorld).project(this.camera);
+      const d = ((center.x - this.pointer.x) * r.width) ** 2 + ((center.y - this.pointer.y) * r.height) ** 2;
+      if (d >= distance) continue;
+      distance = d;
+      target = object.userData;
+    }
+    return target;
   }
 
   handlePick(e) {
