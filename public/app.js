@@ -1,5 +1,6 @@
 // 客户端：大厅、等待室、手牌 HUD，和 3D 场景联动。规则判断以服务器为准，这里负责提示和动画。
 import { FarmScene } from './scene.js';
+import { artUrl, playVariant } from './cardart.js';
 import { CARD_BY_ID } from '/shared/cards.js';
 import { legalTargets, explainNoEffect } from '/shared/engine.js';
 
@@ -77,6 +78,7 @@ const stage = {
     }
     this.busy = true;
     this.el.innerHTML = '';
+    this.el.dataset.kind = item.node.classList.contains('played') ? 'played' : 'banner';
     this.el.appendChild(item.node);
     const ms = this.q.length > 2 ? Math.min(item.ms, 600) : item.ms; // 积压时加快
     this.timer = setTimeout(() => { item.node.classList.add('leaving'); this.timer = setTimeout(() => this.next(), 280); }, ms);
@@ -95,20 +97,23 @@ function banner(text, sub, soft = false) {
   if (sub) b.appendChild(el('small', null, sub));
   return b;
 }
-function cardNode(id) {
+/** 卡牌：插画 + 牌名（效果说明在选中后显示在手牌上方） */
+function cardNode(id, variant = 0) {
   const c = CARD_BY_ID[id];
   const n = el('div', 'card');
   n.dataset.kind = id;
-  n.appendChild(el('div', 'band', SCOPE[c.target] || ''));
-  n.appendChild(el('div', 'icon', ICON[id]));
+  const img = el('img', 'art');
+  img.src = artUrl(id, variant);
+  img.alt = c.name_zh;
+  img.draggable = false;
+  n.appendChild(img);
   n.appendChild(el('div', 'name', c.name_zh));
-  n.appendChild(el('div', 'text', c.text_zh));
-  if (c.set === 'sauschoen') n.appendChild(el('span', 'badge', '选美'));
   return n;
 }
-function playedNode(id, caption, sub, discard = false) {
+/** 屏幕上方的一条出牌播报（大卡在 3D 里立在出牌人面前） */
+function playedNode(id, caption, sub, discard = false, variant = 0) {
   const wrap = el('div', 'played' + (discard ? ' discard' : ''));
-  if (id) wrap.appendChild(cardNode(id));
+  if (id) wrap.appendChild(cardNode(id, variant));
   const cap = el('div', 'caption', caption);
   if (sub) cap.appendChild(el('small', null, sub));
   wrap.appendChild(cap);
@@ -139,7 +144,7 @@ function stageEvent(e, g) {
       stage.push(banner(g.tournament ? `第 ${e.round} 局开始` : '游戏开始！', `${nameOf(g, e.current)}先出牌`, true), 1200);
       break;
     case 'play':
-      stage.push(playedNode(e.card, `${nameOf(g, e.player)}打出「${CARD_BY_ID[e.card].name_zh}」`, effectText(e, g)), e.player === me ? 1100 : 1700);
+      stage.push(playedNode(e.card, `${nameOf(g, e.player)}打出「${CARD_BY_ID[e.card].name_zh}」`, effectText(e, g), false, playVariant(e)), e.player === me ? 1500 : 2100);
       break;
     case 'discard':
       for (const c of e.cards) {
@@ -407,7 +412,7 @@ function renderHand() {
     handKey = key;
     box.innerHTML = '';
     hand.forEach((id, i) => {
-      const n = cardNode(id);
+      const n = cardNode(id, i);
       n.onclick = () => {
         if (!isMyTurn(snap?.game)) { toast('还没轮到你，先看看大家的农场吧'); return; }
         setSelected(selected === i ? null : i);
@@ -426,7 +431,7 @@ function renderHand() {
   } else if (card) {
     const c = CARD_BY_ID[card];
     targets = legalTargets(g, snap.you, card);
-    hint = `「${c.name_zh}」：${c.text_zh}` + (targets.length > 1 ? ' · 直接点发光的猪也能出' : '');
+    hint = `「${c.name_zh}」（${SCOPE[c.target]}）：${c.text_zh}` + (targets.length > 1 ? ' · 直接点发光的猪也能出' : '');
   }
   $('hint').textContent = hint;
   scene.setHighlights(targets);

@@ -1,5 +1,25 @@
 // 3D 沙盘：45° 俯视的圆桌，每位玩家一块农场。模型全部用基本几何体拼成（原创，无外部素材）。
 import * as THREE from 'three';
+import { artUrl, playVariant } from './cardart.js';
+
+// 出牌后多久特效落到目标猪身上（猪的样子也在这一刻才变，和特效对上）
+const HIT_AT = 0.9;
+const texLoader = new THREE.TextureLoader();
+const texCache = new Map();
+function artTex(url) {
+  if (!texCache.has(url)) {
+    const t = texLoader.load(url);
+    t.colorSpace = THREE.SRGBColorSpace;
+    texCache.set(url, t);
+  }
+  return texCache.get(url);
+}
+const imgCache = new Map();
+function artImg(url, onload) {
+  let img = imgCache.get(url);
+  if (!img) { img = new Image(); img.src = url; imgCache.set(url, img); }
+  if (img.complete && img.naturalWidth) onload(img); else img.addEventListener('load', () => onload(img), { once: true });
+}
 
 const C = {
   pink: 0xf6a5c0, pinkDark: 0xe47fa3, mud: 0x6b4226, mudLight: 0x8a5a36,
@@ -10,6 +30,11 @@ const C = {
 const ICON = { mud: '🟤', rain: '🌧️', barn: '🛖', lightning: '⚡', rod: '📍', farmer: '🧽', lock: '🔨', pretty: '🎀', escape: '💨', luckybird: '🐦' };
 const NAME = { mud: '泥巴', rain: '下雨', barn: '猪圈', lightning: '闪电', rod: '避雷针', farmer: '农夫刷猪', lock: '钉死圈门', pretty: '美美猪', escape: '溜之大吉', luckybird: '幸运鸟' };
 
+// 弹丸颜色：跟卡面主色走
+const CARD_COLOR = {
+  mud: 0x8a5a36, rain: 0x5b8fd6, barn: 0xe0803a, lightning: 0xffe066, rod: 0x9fd8ff,
+  farmer: 0xffffff, lock: 0xd9a066, pretty: 0xff7eb6, escape: 0xc9a2ff, luckybird: 0x3fbf5f,
+};
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
 const easeOutBack = (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; };
 
@@ -104,18 +129,23 @@ export class FarmScene {
     this.discardPile.position.y = 0.3 + this.discardPile.scale.y * 0.05;
     if (top !== this.discardTop) {
       this.discardTop = top;
-      const ctx = this.discardCanvas.getContext('2d');
-      ctx.fillStyle = '#fffaf0'; ctx.fillRect(0, 0, 140, 200);
-      ctx.strokeStyle = '#3b2a1e'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, 132, 192);
-      if (top) {
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = '64px "Segoe UI Emoji","Apple Color Emoji",sans-serif';
-        ctx.fillText(ICON[top] || '?', 70, 84);
-        ctx.fillStyle = '#3b2a1e';
-        ctx.font = 'bold 26px "PingFang SC","Microsoft YaHei",sans-serif';
-        ctx.fillText(NAME[top] || '', 70, 160);
-      }
-      this.discardTex.needsUpdate = true;
+      // 弃牌堆顶：画卡面插画 + 牌名
+      const draw = (img) => {
+        if (this.discardTop !== top) return;
+        const ctx = this.discardCanvas.getContext('2d');
+        ctx.fillStyle = '#fffaf0'; ctx.fillRect(0, 0, 140, 200);
+        if (img) ctx.drawImage(img, 0, 0, 140, 187);
+        if (top) {
+          ctx.fillStyle = 'rgba(59,42,30,.85)'; ctx.fillRect(0, 158, 140, 42);
+          ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.font = 'bold 24px "PingFang SC","Microsoft YaHei",sans-serif';
+          ctx.fillText(NAME[top] || '', 70, 180);
+        }
+        ctx.strokeStyle = '#3b2a1e'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, 132, 192);
+        this.discardTex.needsUpdate = true;
+      };
+      draw(null);
+      if (top) artImg(artUrl(top), draw);
     }
   }
 
@@ -194,7 +224,16 @@ export class FarmScene {
     });
     this.pigObjs[index] = pigs;
     this.scene.add(group);
-    return { group, label, glow, index };
+    // 牌槽：打出的牌立在农场右手边（从这位玩家的视角），一直留到他出下一张
+    const slot = new THREE.Vector3(width / 2 + 1.9, 0, -0.4);
+    return { group, label, glow, index, slot, lastCard: null };
+  }
+
+  slotWorld(farm, y) {
+    const p = farm.slot.clone();
+    p.y = y;
+    farm.group.updateMatrixWorld();
+    return farm.group.localToWorld(p);
   }
 
   buildPigSlot(slot, player, pig) {
@@ -229,6 +268,12 @@ export class FarmScene {
   update(view, { live = true, seats = [] } = {}) {
     this.you = view.you;
     const rebuilt = this.layout(view.players, view.you);
+    const hit = new Set();
+    for (const e of (live && view.events) || []) {
+      if (e.type !== 'play') continue;
+      if (e.target) hit.add(`${e.target.player}:${e.target.pig}`);
+      for (const t of e.cleaned || []) hit.add(`${t.player}:${t.pig}`);
+    }
     const playing = view.phase === 'playing' || view.phase === 'luckybird';
     view.players.forEach((p, i) => {
       const farm = this.farms[i];
@@ -246,21 +291,15 @@ export class FarmScene {
         const o = this.pigObjs[i]?.[j];
         if (!o) return;
         const prev = rebuilt ? null : o.state;
-        const animate = live && prev;
-        o.pig.setDirty(s.dirty);
-        o.barn.group.visible = s.barn;
-        o.barn.rod.visible = s.rod;
-        o.barn.planks.visible = s.lock;
-        o.pretty.visible = s.pretty;
-        o.pig.group.position.z = s.barn ? 0.1 : 0.6;
-        if (animate) {
-          if (!prev.barn && s.barn) o.anim.barn = 0;
-          if (!prev.rod && s.rod) o.anim.rod = 0;
-          if (!prev.lock && s.lock) o.anim.lock = 0;
-          if (!prev.pretty && s.pretty) o.anim.pretty = 0;
-          if (prev.dirty !== s.dirty || prev.pretty !== s.pretty || prev.barn !== s.barn) o.bounce = 1;
+        o.token = (o.token || 0) + 1;
+        // 被这次出牌打中的猪：等卡牌特效落下时再变样子
+        // 页面在后台时浏览器会暂停动画，直接变样子，免得回来时看到旧画面
+        if (live && prev && hit.has(`${i}:${j}`) && !document.hidden) {
+          const token = o.token;
+          this.later(HIT_AT, () => { if (o.token === token) this.applyPig(o, s, prev, true); });
+        } else {
+          this.applyPig(o, s, prev, live && prev);
         }
-        o.state = { ...s };
       });
     });
     // 当前回合标记
@@ -274,6 +313,26 @@ export class FarmScene {
     if (live) for (const e of view.events || []) this.playEvent(e);
   }
 
+  applyPig(o, s, prev, animate) {
+    o.pig.setDirty(s.dirty);
+    o.barn.group.visible = s.barn;
+    o.barn.rod.visible = s.rod;
+    o.barn.planks.visible = s.lock;
+    o.pretty.visible = s.pretty;
+    o.pig.group.position.z = s.barn ? 0.1 : 0.6;
+    if (animate && prev) {
+      if (!prev.barn && s.barn) { o.anim.barn = 0; this.later(0.45, () => this.puff(o, 0xc9a77a)); }
+      if (!prev.rod && s.rod) o.anim.rod = 0;
+      if (!prev.lock && s.lock) o.anim.lock = 0;
+      if (!prev.pretty && s.pretty) o.anim.pretty = 0;
+      if (prev.dirty !== s.dirty || prev.pretty !== s.pretty || prev.barn !== s.barn) o.bounce = 1;
+    }
+    o.state = { ...s };
+  }
+
+  /** 一段时间后执行（跟着渲染循环走） */
+  later(sec, fn) { this.addEffect(sec, () => {}, fn); }
+
   setHighlights(targets) {
     for (const row of this.pigObjs) for (const o of row || []) o.ring.visible = false;
     this.highlights = new Set((targets || []).map((t) => `${t.player}:${t.pig}`));
@@ -283,24 +342,108 @@ export class FarmScene {
     }
   }
 
-  // ---------- 特效 ----------
+  // ---------- 出牌：牌立在出牌人面前 → 飞向目标 → 特效落下 ----------
   playEvent(e) {
-    if (e.type !== 'play') return;
-    const o = e.target ? this.pigObjs[e.target.player]?.[e.target.pig] : null;
+    const farm = this.farms[e.player];
+    if (e.type === 'play' && farm) {
+      this.showCard(farm, e.card, playVariant(e));
+      const o = e.target ? this.pigObjs[e.target.player]?.[e.target.pig] : null;
+      const from = this.slotWorld(farm, 2.6);
+      if (o) this.shoot(from, this.worldPos(o, 2.2), CARD_COLOR[e.card]);
+      else if (e.card === 'rain') this.shoot(from, new THREE.Vector3(0, 11, 0), CARD_COLOR.rain);
+      this.later(HIT_AT, () => this.impact(e, o, from));
+    } else if (e.type === 'discard' || e.type === 'swap') {
+      if (farm) e.cards.forEach((c, k) => this.later(k * 0.25, () => this.tossToPile(farm, c)));
+    }
+  }
+
+  cardSprite(card, n = 0) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: artTex(artUrl(card, n)), depthTest: false, transparent: true }));
+    s.renderOrder = 12;
+    return s;
+  }
+
+  /** 牌立在农场旁的牌槽里：先放大亮相，再缩成「上一张出的牌」留在那儿 */
+  showCard(farm, card, variant) {
+    if (farm.lastCard) farm.group.remove(farm.lastCard);
+    const s = this.cardSprite(card, variant);
+    s.position.set(farm.slot.x, 2.6, farm.slot.z);
+    farm.group.add(s);
+    farm.lastCard = s;
+    const big = [2.55, 3.4], rest = [1.5, 2];
+    this.addEffect(2.4, (dt, t) => {
+      let k;
+      if (t < 0.35) k = easeOutBack(t / 0.35) * 1;            // 弹出来
+      else if (t < 1.8) k = 1;                                 // 亮相
+      else k = 1 - (t - 1.8) / 0.6;                            // 缩回牌槽
+      const a = Math.max(0, Math.min(1, k));
+      const grow = t < 0.35 ? Math.max(0.01, k) : 1;
+      const w = (rest[0] + (big[0] - rest[0]) * a) * grow, h = (rest[1] + (big[1] - rest[1]) * a) * grow;
+      s.scale.set(w, h, 1);
+      s.position.y = 1.7 + 0.9 * a;
+    }, () => { s.scale.set(rest[0], rest[1], 1); s.position.y = 1.7; });
+  }
+
+  /** 弃掉的牌：从出牌人那里翻飞进弃牌堆 */
+  tossToPile(farm, card) {
+    const s = this.cardSprite(card);
+    s.material.color.setHex(0xbbbbbb);
+    const a = this.slotWorld(farm, 2.6), b = this.discardPile.getWorldPosition(new THREE.Vector3());
+    b.y += 0.6;
+    this.scene.add(s);
+    this.addEffect(0.9, (dt, t) => {
+      const k = t / 0.9;
+      s.position.lerpVectors(a, b, k);
+      s.position.y += Math.sin(k * Math.PI) * 2.5;
+      s.material.rotation = k * Math.PI * 1.5;
+      const sc = 1.9 - k * 0.9;
+      s.scale.set(sc * 0.75, sc, 1);
+    }, () => this.scene.remove(s));
+  }
+
+  /** 一颗发光的弹丸沿弧线从牌飞到目标，拖着小尾巴 */
+  shoot(from, to, color = 0xffffff) {
+    const mid = from.clone().lerp(to, 0.5);
+    mid.y = Math.max(from.y, to.y) + 3.5;
+    const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 12), new THREE.MeshBasicMaterial({ color }));
+    const glow = new THREE.PointLight(color, 8, 6);
+    ball.add(glow);
+    this.scene.add(ball);
+    const start = 0.4, dur = HIT_AT - start;
+    let lastTrail = 0;
+    this.addEffect(HIT_AT, (dt, t) => {
+      ball.visible = t >= start;
+      if (t < start) return;
+      const k = Math.min(1, (t - start) / dur);
+      ball.position.copy(curve.getPoint(k));
+      if (t - lastTrail > 0.03) {
+        lastTrail = t;
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 }));
+        dot.position.copy(ball.position);
+        this.scene.add(dot);
+        this.addEffect(0.4, (d2, t2) => { dot.material.opacity = 0.8 * (1 - t2 / 0.4); dot.scale.setScalar(1 - t2 / 0.5); }, () => this.scene.remove(dot));
+      }
+    }, () => this.scene.remove(ball));
+  }
+
+  /** 特效落到目标上（和卡面画的内容对应） */
+  impact(e, o) {
     if (o) o.flashT = 0;
     switch (e.card) {
-      case 'mud': if (o) this.splash(o); break;
+      case 'mud': if (o) { this.splash(o); this.splash(o); } break;
       case 'rain':
         this.rain();
-        for (const t of e.cleaned || []) { const c = this.pigObjs[t.player]?.[t.pig]; if (c) setTimeout(() => this.bubbles(c, 6), 900); }
+        for (const t of e.cleaned || []) { const c = this.pigObjs[t.player]?.[t.pig]; if (c) this.later(0.6, () => this.bubbles(c, 8)); }
         break;
-      case 'lightning': if (o) { this.lightning(o); this.shake = 0.5; } break;
-      case 'farmer': if (o) this.bubbles(o, 14); break;
-      case 'escape': if (o) { this.puff(o); o.hop = 1; } break;
-      case 'pretty': if (o) this.sparkles(o, 0xff7eb6); break;
-      case 'rod': if (o) this.sparkles(o, 0xfff27a); break;
-      case 'lock': if (o) this.sparkles(o, 0xd9a066); break;
-      case 'luckybird': this.bird(); break;
+      case 'barn': break; // 猪圈从天而降 + 落地扬尘，在 applyPig 里
+      case 'lightning': if (o) { this.lightning(o, 0xfff27a, true); this.tiles(o); this.shake = 0.5; } break;
+      case 'rod': if (o) { this.lightning(o, 0x9fd8ff, false, 4.1); this.later(0.3, () => this.sparkles(o, 0x9fd8ff, 4.1)); } break;
+      case 'farmer': if (o) { this.brush(o); this.bubbles(o, 18); } break;
+      case 'lock': if (o) { this.sparkles(o, 0xd9a066); this.later(0.3, () => this.sparkles(o, 0xf2b733)); } break;
+      case 'pretty': if (o) { this.sparkles(o, 0xff7eb6); this.sparkles(o, 0xf2b733); } break;
+      case 'escape': if (o) { this.puff(o, 0xe8dcc8); this.clothes(o); o.hop = 1; } break;
+      case 'luckybird': this.bird(this.farms[e.player]); break;
       default: break;
     }
   }
@@ -335,10 +478,10 @@ export class FarmScene {
     }, 0, 1.4);
   }
 
-  sparkles(o, color) {
+  sparkles(o, color, y = 2) {
     this.particles(o, 14, () => {
       const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
-      s.position.set(0, 2, 0.3);
+      s.position.set(0, y, 0.3);
       const a = Math.random() * Math.PI * 2;
       s.userData.v = new THREE.Vector3(Math.cos(a) * 2, 2 + Math.random() * 2, Math.sin(a) * 2); return s;
     }, 5, 1.2);
@@ -351,25 +494,49 @@ export class FarmScene {
     for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 40; pos[i * 3 + 1] = Math.random() * 20; pos[i * 3 + 2] = (Math.random() - 0.5) * 40; }
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x5b8fd6, size: 0.18, transparent: true, opacity: 0.8 }));
-    this.scene.add(pts);
+    // 卡面上的大乌云：一团灰球飘在桌子上空
+    const cloud = new THREE.Group();
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0x7d8a96, transparent: true, opacity: 0, roughness: 1 });
+    for (let i = 0; i < 14; i++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(1.6 + Math.random() * 1.4, 12, 10), cloudMat);
+      b.position.set((Math.random() - 0.5) * 14, Math.random() * 1.2, (Math.random() - 0.5) * 6);
+      cloud.add(b);
+    }
+    cloud.position.set(0, 9, -4); // 飘在桌子上空偏远处，镜头里看得到又不挡猪
+    this.scene.add(pts, cloud);
     const grey = new THREE.Color(0x6b7f8c);
-    this.addEffect(2.2, (dt, t) => {
+    this.addEffect(2.4, (dt, t) => {
       for (let i = 0; i < n; i++) { pos[i * 3 + 1] -= 22 * dt; if (pos[i * 3 + 1] < 0) pos[i * 3 + 1] += 20; }
       geo.attributes.position.needsUpdate = true;
-      this.scene.background.lerpColors(this.skyColor, grey, Math.sin(Math.min(t / 2.2, 1) * Math.PI));
-    }, () => { this.scene.remove(pts); this.scene.background.copy(this.skyColor); });
+      const k = Math.sin(Math.min(t / 2.4, 1) * Math.PI);
+      this.scene.background.lerpColors(this.skyColor, grey, k);
+      cloudMat.opacity = 0.9 * k;
+      cloud.position.x = Math.sin(t) * 1.5;
+      cloud.position.y = 9 + (1 - k) * 3;
+    }, () => { this.scene.remove(pts, cloud); this.scene.background.copy(this.skyColor); });
   }
 
-  lightning(o) {
+  /** 闪电：黄色 = 劈猪圈（冒黑烟），蓝色 = 打在避雷针上（无害） */
+  lightning(o, color = 0xfff27a, smoke = true, endY = 1.5) {
     const p = this.worldPos(o);
     const pts = [new THREE.Vector3(p.x, 16, p.z)];
-    for (let i = 1; i < 7; i++) pts.push(new THREE.Vector3(p.x + (Math.random() - 0.5) * 1.5, 16 - i * 2.4, p.z + (Math.random() - 0.5) * 1.5));
-    pts.push(new THREE.Vector3(p.x, 1.5, p.z));
-    const bolt = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xfff27a }));
-    const flash = new THREE.PointLight(0xfff7b0, 60, 30);
+    for (let i = 1; i < 7; i++) pts.push(new THREE.Vector3(p.x + (Math.random() - 0.5) * 1.5, 16 - i * 2.2, p.z + (Math.random() - 0.5) * 1.5));
+    pts.push(new THREE.Vector3(p.x, endY, p.z - 0.2));
+    // 粗一点的闪电：用细长的盒子串起来
+    const bolt = new THREE.Group();
+    const boltMat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.18, a.distanceTo(b), 0.18), boltMat);
+      seg.position.copy(a).lerp(b, 0.5);
+      seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      bolt.add(seg);
+    }
+    const flash = new THREE.PointLight(color, 60, 30);
     flash.position.set(p.x, 6, p.z);
     this.scene.add(bolt, flash);
     this.addEffect(0.7, (dt, t) => { bolt.visible = Math.floor(t * 20) % 2 === 0; flash.intensity = 60 * (1 - t / 0.7); }, () => this.scene.remove(bolt, flash));
+    if (!smoke) return;
     // 烧掉的猪圈冒黑烟
     this.particles(o, 10, () => {
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.4 + Math.random() * 0.3, 8, 8), new THREE.MeshStandardMaterial({ color: 0x444444, transparent: true, opacity: 0.8 }));
@@ -378,27 +545,93 @@ export class FarmScene {
     }, 0, 1.6);
   }
 
-  puff(o) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 12), new THREE.MeshStandardMaterial({ color: 0xdddddd, transparent: true, opacity: 0.8 }));
-    s.position.copy(this.worldPos(o, 1.2));
-    this.scene.add(s);
-    this.addEffect(0.9, (dt, t) => { s.scale.setScalar(1 + t * 3); s.material.opacity = 0.8 * (1 - t / 0.9); }, () => this.scene.remove(s));
+  puff(o, color = 0xdddddd) {
+    for (let i = 0; i < 5; i++) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 12), new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.85 }));
+      const a = (i / 5) * Math.PI * 2;
+      const from = this.worldPos(o, 0.6);
+      s.position.copy(from);
+      this.scene.add(s);
+      this.addEffect(0.9, (dt, t) => {
+        s.position.set(from.x + Math.cos(a) * t * 2.2, from.y + t * 0.6, from.z + Math.sin(a) * t * 2.2);
+        s.scale.setScalar(1 + t * 1.8); s.material.opacity = 0.85 * (1 - t / 0.9);
+      }, () => this.scene.remove(s));
+    }
   }
 
-  bird() {
+  /** 闪电劈开屋顶：红色瓦片四散 */
+  tiles(o) {
+    this.particles(o, 12, () => {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.08, 0.25), mat(C.roof));
+      t.position.set((Math.random() - 0.5) * 1.2, 2.6, (Math.random() - 0.5) * 1.2);
+      t.userData.v = new THREE.Vector3((Math.random() - 0.5) * 6, 4 + Math.random() * 3, (Math.random() - 0.5) * 6);
+      t.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      return t;
+    }, 14, 1.2);
+  }
+
+  /** 农夫的大刷子在猪背上来回刷 */
+  brush(o) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), mat(0x2b2b38));
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.5), mat(C.wood));
+    g.add(handle);
+    const bristles = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.25, 0.42), mat(0xe8d39a));
+    bristles.position.y = -0.22; g.add(bristles);
+    const base = this.worldPos(o, 2.1);
+    this.scene.add(g);
+    this.addEffect(1.4, (dt, t) => {
+      g.position.set(base.x + Math.sin(t * 14) * 0.6, base.y + Math.abs(Math.sin(t * 14)) * 0.15, base.z);
+      g.rotation.z = Math.sin(t * 14) * 0.25;
+      g.scale.setScalar(t < 0.15 ? t / 0.15 : t > 1.25 ? (1.4 - t) / 0.15 : 1);
+    }, () => this.scene.remove(g));
+  }
+
+  /** 溜之大吉：裙子、蝴蝶结、珍珠、小伞从猪身上飞走 */
+  clothes(o) {
+    const make = [
+      () => new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.6, 8), mat(0xb48be0)),
+      () => new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.35, 4), mat(C.bow)),
+      () => new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.05, 6, 16), mat(C.white, { roughness: 0.2 })),
+      () => new THREE.Mesh(new THREE.ConeGeometry(0.6, 0.3, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0xd9b8f2, side: THREE.DoubleSide })),
+    ];
+    this.particles(o, 8, (i) => {
+      const m = make[i % make.length]();
+      m.position.set(0, 1.8, 0.3);
+      const a = Math.random() * Math.PI * 2;
+      m.userData.v = new THREE.Vector3(Math.cos(a) * 3.5, 3 + Math.random() * 2, Math.sin(a) * 3.5);
+      return m;
+    }, 6, 1.3);
+  }
+
+  /** 幸运鸟：蓝色小鸟叼着四叶草，从出牌人头上飞过 */
+  bird(farm) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), mat(0x2f4fa8));
     body.scale.set(1.4, 1, 1); g.add(body);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), mat(0xf3ead8));
+    belly.scale.set(1.2, 0.8, 0.9); belly.position.set(0.15, -0.18, 0); g.add(belly);
     const beak = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.4, 6), mat(0xf2a33a));
     beak.rotation.z = -Math.PI / 2; beak.position.set(0.8, 0.1, 0); g.add(beak);
-    const clover = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), mat(0x3fbf5f));
-    clover.position.set(1.05, 0, 0); g.add(clover);
-    const wings = [-1, 1].map((s) => { const w = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 1.2), mat(0x3a3a4a)); w.position.set(0, 0.2, s * 0.7); g.add(w); return w; });
+    for (let i = 0; i < 4; i++) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), mat(0x3fbf5f));
+      leaf.scale.set(1, 1, 0.4);
+      leaf.position.set(1.15 + Math.cos(i * Math.PI / 2) * 0.17, 0.05 + Math.sin(i * Math.PI / 2) * 0.17, 0);
+      g.add(leaf);
+    }
+    const wings = [-1, 1].map((s) => { const w = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 1.3), mat(0x23407f)); w.position.set(0, 0.2, s * 0.75); g.add(w); return w; });
+    g.scale.setScalar(1.3);
     this.scene.add(g);
-    this.addEffect(2.4, (dt, t) => {
-      const k = t / 2.4;
-      g.position.set(-18 + 36 * k, 7 + Math.sin(k * Math.PI) * 3, -2 + Math.sin(k * 6) * 1.5);
+    const c = farm ? farm.group.position : new THREE.Vector3();
+    this.addEffect(2.6, (dt, t) => {
+      const k = t / 2.6;
+      g.position.set(c.x - 16 + 32 * k, 6 + Math.sin(k * Math.PI) * 2.5, c.z * (1 - Math.sin(k * Math.PI) * 0.4) + Math.sin(k * 6) * 1.2);
       for (const [i, w] of wings.entries()) w.rotation.x = (i ? 1 : -1) * Math.sin(t * 18) * 0.6;
+      if (Math.random() < 0.3) {
+        const sp = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), new THREE.MeshBasicMaterial({ color: C.gold, transparent: true }));
+        sp.position.copy(g.position);
+        this.scene.add(sp);
+        this.addEffect(0.6, (d2, t2) => { sp.position.y -= d2 * 2; sp.material.opacity = 1 - t2 / 0.6; }, () => this.scene.remove(sp));
+      }
     }, () => this.scene.remove(g));
   }
 
@@ -420,7 +653,13 @@ export class FarmScene {
   }
 
   tick() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const raw = this.clock.getDelta();
+    // 标签页在后台时动画会暂停；回到前台时把没放完的特效直接收尾，别补放一堆旧动画
+    if (raw > 1 && this.effects.length) {
+      const pending = this.effects; this.effects = [];
+      for (const fx of pending) fx.done();
+    }
+    const dt = Math.min(raw, 0.05);
     const time = this.clock.elapsedTime;
     if (this.farms.length === 0) this.placeCamera(time * 0.1);
     else if (this.shake > 0) {
@@ -558,6 +797,12 @@ function buildBarn() {
     const nail = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), mat(C.metal));
     nail.position.set(x, y, 0.07); planks.add(nail);
   }
+  // 卡面上那把金挂锁
+  const lockMat = mat(C.gold, { metalness: 0.8, roughness: 0.3 });
+  const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.12), lockMat);
+  lockBody.position.set(0, -0.12, 0.14); planks.add(lockBody);
+  const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 12, Math.PI), mat(C.metal, { metalness: 0.8, roughness: 0.3 }));
+  shackle.position.set(0, 0.03, 0.14); planks.add(shackle);
   planks.visible = false;
   group.add(planks);
   return { group, rod, planks };
@@ -578,6 +823,18 @@ function buildPrettyKit() {
   canopy.position.set(0.7, 2.85, 0); canopy.castShadow = true; kit.add(canopy);
   const pearl = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 6, 20), mat(C.white, { roughness: 0.2 }));
   pearl.rotation.x = Math.PI / 2; pearl.position.set(0, 1.05, 0.75); kit.add(pearl);
+  // 卡面上的小皇冠
+  const goldMat = mat(C.gold, { metalness: 0.7, roughness: 0.3 });
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.12, 12, 1, true), goldMat);
+  band.position.set(0, 1.85, 0.75); kit.add(band);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), goldMat);
+    spike.position.set(Math.cos(a) * 0.27, 1.99, 0.75 + Math.sin(a) * 0.27); kit.add(spike);
+  }
+  // 蓬蓬裙
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.05, 0.45, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9a2ef, side: THREE.DoubleSide, roughness: 0.7 }));
+  skirt.position.set(0, 0.62, 0); kit.add(skirt);
   return kit;
 }
 
