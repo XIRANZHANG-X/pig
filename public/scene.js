@@ -58,10 +58,7 @@ export class FarmScene {
     Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 });
     this.scene.add(sun);
 
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(30, 64), mat(C.grassDark));
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.buildBarnyard();
 
     this.farms = [];
     this.pigObjs = [];
@@ -70,7 +67,6 @@ export class FarmScene {
     this.highlights = new Set();
     this.layoutKey = '';
     this.shake = 0;
-    this.buildCenter();
     this.buildTurnMarker();
 
     this.raycaster = new THREE.Raycaster();
@@ -102,52 +98,121 @@ export class FarmScene {
     this.camera.lookAt(tx, 0, tz);
   }
 
-  // ---------- 中央牌堆 ----------
-  buildCenter() {
-    const g = new THREE.Group();
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.3, 40), mat(C.table));
-    pad.position.y = 0.15; pad.receiveShadow = true; g.add(pad);
-    this.deckPile = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 2), mat(0x3b2a1e));
-    this.deckPile.position.set(-1, 0.35, 0); this.deckPile.castShadow = true; g.add(this.deckPile);
-    this.discardCanvas = document.createElement('canvas');
-    this.discardCanvas.width = 140; this.discardCanvas.height = 200;
-    this.discardTex = new THREE.CanvasTexture(this.discardCanvas);
-    this.discardTex.colorSpace = THREE.SRGBColorSpace;
-    const side = mat(0xfffaf0);
-    this.discardPile = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 2), [side, side, new THREE.MeshStandardMaterial({ map: this.discardTex, roughness: 0.9 }), side, side, side]);
-    this.discardPile.position.set(1, 0.35, 0); this.discardPile.castShadow = true; g.add(this.discardPile);
-    this.discardTop = undefined;
-    this.scene.add(g);
-  }
+  // ---------- 谷场：草地 + 土场院 + 围栏 + 大谷仓、粮仓、树、草垛 ----------
+  buildBarnyard() {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const add = (m, shadow = true) => { if (shadow) { m.castShadow = true; m.receiveShadow = true; } this.scene.add(m); return m; };
 
-  setPiles(deckCount, discardCount, top) {
-    this.deckPile.visible = deckCount > 0;
-    this.deckPile.scale.y = Math.max(0.2, deckCount / 10);
-    this.deckPile.position.y = 0.3 + this.deckPile.scale.y * 0.05;
-    this.discardPile.visible = discardCount > 0;
-    this.discardPile.scale.y = Math.max(0.2, discardCount / 10);
-    this.discardPile.position.y = 0.3 + this.discardPile.scale.y * 0.05;
-    if (top !== this.discardTop) {
-      this.discardTop = top;
-      // 弃牌堆顶：画卡面插画 + 牌名
-      const draw = (img) => {
-        if (this.discardTop !== top) return;
-        const ctx = this.discardCanvas.getContext('2d');
-        ctx.fillStyle = '#fffaf0'; ctx.fillRect(0, 0, 140, 200);
-        if (img) ctx.drawImage(img, 0, 0, 140, 187);
-        if (top) {
-          ctx.fillStyle = 'rgba(59,42,30,.85)'; ctx.fillRect(0, 158, 140, 42);
-          ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.font = 'bold 24px "PingFang SC","Microsoft YaHei",sans-serif';
-          ctx.fillText(NAME[top] || '', 70, 180);
-        }
-        ctx.strokeStyle = '#3b2a1e'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, 132, 192);
-        this.discardTex.needsUpdate = true;
-      };
-      draw(null);
-      if (top) artImg(artUrl(top), draw);
+    const grass = add(new THREE.Mesh(new THREE.CircleGeometry(60, 64), mat(C.grassDark)), false);
+    grass.rotation.x = -Math.PI / 2; grass.receiveShadow = true;
+    // 夯土场院（中间留空，不再放牌堆）
+    const yard = add(new THREE.Mesh(new THREE.CylinderGeometry(16, 16.4, 0.12, 64), mat(0xd2b07a, { roughness: 1 })), false);
+    yard.position.y = 0.06; yard.receiveShadow = true;
+    for (let i = 0; i < 9; i++) {
+      const patch = add(new THREE.Mesh(new THREE.CircleGeometry(1 + rnd() * 1.8, 20), mat(rnd() < 0.5 ? 0xc29a62 : 0xdcbd8a, { roughness: 1 })), false);
+      patch.rotation.x = -Math.PI / 2;
+      const a = rnd() * Math.PI * 2, r = 2 + rnd() * 12;
+      patch.position.set(Math.cos(a) * r, 0.13, Math.sin(a) * r);
+      patch.receiveShadow = true;
+    }
+    // 场院正中一小滩泥水
+    const puddle = add(new THREE.Mesh(new THREE.CircleGeometry(1.6, 28), mat(C.mud, { roughness: 0.4 })), false);
+    puddle.rotation.x = -Math.PI / 2; puddle.scale.set(1.3, 0.8, 1); puddle.position.y = 0.14;
+
+    // 一圈木围栏
+    const wood = mat(C.wood), woodDark = mat(C.woodDark);
+    const R = 17.2, posts = 56;
+    for (let i = 0; i < posts; i++) {
+      const a = (i / posts) * Math.PI * 2;
+      const p = add(new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.4, 0.28), woodDark));
+      p.position.set(Math.cos(a) * R, 0.7, Math.sin(a) * R);
+      const b = ((i + 0.5) / posts) * Math.PI * 2;
+      const seg = 2 * R * Math.sin(Math.PI / posts);
+      for (const y of [0.55, 1.1]) {
+        const rail = add(new THREE.Mesh(new THREE.BoxGeometry(seg + 0.1, 0.14, 0.1), wood));
+        rail.position.set(Math.cos(b) * R, y, Math.sin(b) * R);
+        rail.rotation.y = -b + Math.PI / 2;
+      }
+    }
+
+    // 大红谷仓（左后方）
+    const barn = new THREE.Group();
+    const red = mat(0xb8392e), white = mat(0xf4ead8), roof = mat(0x5a4a42);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(9, 6, 7), red); body.position.y = 3; barn.add(body);
+    for (const s of [-1, 1]) {
+      const r = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.3, 7.6), roof);
+      r.position.set(s * 2.4, 7.4, 0); r.rotation.z = -s * 0.62; barn.add(r);
+    }
+    const gable = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 4.6, 2.6, 4, 1), red);
+    gable.rotation.y = Math.PI / 4; gable.scale.set(1, 1, 0.75); gable.position.y = 7.2; barn.add(gable);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4, 0.2), white); door.position.set(0, 2, 3.55); barn.add(door);
+    const doorIn = new THREE.Mesh(new THREE.BoxGeometry(3.0, 3.5, 0.25), red); doorIn.position.set(0, 2, 3.6); barn.add(doorIn);
+    for (const s of [-1, 1]) { const x = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.25, 0.3), white); x.position.set(0, 2, 3.75); x.rotation.z = s * 0.86; barn.add(x); }
+    const loft = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, 0.2), white); loft.position.set(0, 5.6, 3.55); barn.add(loft);
+    barn.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+    barn.position.set(-15, 0, -25); barn.rotation.y = 0.35;
+    this.scene.add(barn);
+    // 粮仓（右后方）
+    const silo = new THREE.Group();
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 9, 24), mat(0xcfd5db, { metalness: 0.3, roughness: 0.5 })); tube.position.y = 4.5; silo.add(tube);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.05, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xb8392e)); dome.position.y = 9; silo.add(dome);
+    for (let y = 1.5; y < 9; y += 1.5) { const ring = new THREE.Mesh(new THREE.TorusGeometry(2.02, 0.06, 6, 32), mat(0x9aa3ab)); ring.rotation.x = Math.PI / 2; ring.position.y = y; silo.add(ring); }
+    silo.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+    silo.position.set(17, 0, -22); this.scene.add(silo);
+
+    // 树
+    const trunkMat = mat(0x7a4a2a), leafMats = [mat(0x4f9a3c), mat(0x5fae47), mat(0x438a34)];
+    const tree = (x, z, s) => {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.4, 8), trunkMat); trunk.position.y = 1.2; g.add(trunk);
+      for (let k = 0; k < 3; k++) {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(1.6 - k * 0.25, 10, 8), leafMats[k]);
+        leaf.position.set((rnd() - 0.5) * 1.2, 3 + k * 0.9, (rnd() - 0.5) * 1.2); g.add(leaf);
+      }
+      g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+      g.position.set(x, 0, z); g.scale.setScalar(s); this.scene.add(g);
+    };
+    for (let i = 0; i < 16; i++) {
+      const a = -Math.PI * 0.95 + (i / 15) * Math.PI * 1.9 + (rnd() - 0.5) * 0.15;
+      const r = 22 + rnd() * 8;
+      const x = Math.sin(a) * r, z = -Math.cos(a) * r;
+      if (Math.abs(x + 15) < 7 && z < -18) continue; // 别挡谷仓
+      if (Math.abs(x - 17) < 4 && z < -17) continue;
+      tree(x, z, 0.9 + rnd() * 0.6);
+    }
+    // 草垛：圆捆 + 方捆，摆在围栏边
+    const hay = mat(0xe6c35c, { roughness: 1 }), hayDark = mat(0xcfa944, { roughness: 1 });
+    const bales = [[-12.5, -9], [-13.6, -7.4], [13, -9.5], [12.8, 8.5], [-13.2, 8], [14.2, 4]];
+    bales.forEach(([x, z], i) => {
+      const b = i % 2
+        ? new THREE.Mesh(new THREE.BoxGeometry(1.8, 1, 1.1), hay)
+        : new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.4, 18), hay);
+      if (!(i % 2)) b.rotation.z = Math.PI / 2;
+      b.position.set(x, i % 2 ? 0.6 : 1.0, z); b.rotation.y = rnd() * Math.PI;
+      add(b);
+      if (!(i % 2)) { const face = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.08, 6, 18), hayDark); face.position.set(x, 1, z); face.rotation.y = b.rotation.y + Math.PI / 2; this.scene.add(face); }
+    });
+    // 水槽
+    const trough = add(new THREE.Mesh(new THREE.BoxGeometry(3, 0.8, 1.1), woodDark));
+    trough.position.set(-14.4, 0.5, 1.5); trough.rotation.y = Math.PI / 2 + 0.1;
+    const water = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.05, 0.8), mat(0x6fb6e0, { roughness: 0.2 }));
+    water.position.set(-14.4, 0.88, 1.5); water.rotation.y = trough.rotation.y; this.scene.add(water);
+    // 散落的草丛和小花
+    const tuft = mat(0x6fb04f), flowerMats = [mat(0xffffff), mat(0xf6d24a), mat(0xf28cb0)];
+    for (let i = 0; i < 90; i++) {
+      const a = rnd() * Math.PI * 2, r = 18.5 + rnd() * 18;
+      const t = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.6, 4), tuft);
+      t.position.set(Math.cos(a) * r, 0.3, Math.sin(a) * r); this.scene.add(t);
+      if (i % 3 === 0) {
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), flowerMats[i % 3 === 0 ? (i / 3) % 3 : 0]);
+        f.position.set(Math.cos(a) * r + 0.4, 0.2, Math.sin(a) * r); this.scene.add(f);
+      }
     }
   }
+
+  /** 牌堆不再画在场上（数量显示在右上角） */
+  setPiles() {}
 
   // ---------- 当前回合标记 ----------
   buildTurnMarker() {
@@ -226,7 +291,7 @@ export class FarmScene {
     this.scene.add(group);
     // 牌槽：打出的牌立在农场右手边（从这位玩家的视角），一直留到他出下一张
     const slot = new THREE.Vector3(width / 2 + 1.9, 0, -0.4);
-    return { group, label, glow, index, slot, lastCard: null };
+    return { group, label, glow, index, slot };
   }
 
   slotWorld(farm, y) {
@@ -342,18 +407,19 @@ export class FarmScene {
     }
   }
 
-  // ---------- 出牌：牌立在出牌人面前 → 飞向目标 → 特效落下 ----------
+  // ---------- 出牌：牌在出牌人面前亮相 → 飞到目标猪 → 特效 → 进弃牌堆（场院中央消失） ----------
   playEvent(e) {
     const farm = this.farms[e.player];
     if (e.type === 'play' && farm) {
-      this.showCard(farm, e.card, playVariant(e));
       const o = e.target ? this.pigObjs[e.target.player]?.[e.target.pig] : null;
-      const from = this.slotWorld(farm, 2.6);
-      if (o) this.shoot(from, this.worldPos(o, 2.2), CARD_COLOR[e.card]);
-      else if (e.card === 'rain') this.shoot(from, new THREE.Vector3(0, 11, 0), CARD_COLOR.rain);
-      this.later(HIT_AT, () => this.impact(e, o, from));
+      let to;
+      if (o) to = this.worldPos(o, 3.4);
+      else if (e.card === 'rain') to = new THREE.Vector3(0, 7, -2);  // 飞上天变成乌云
+      else to = this.slotWorld(farm, 3.6);                            // 幸运鸟：留在自己头上
+      this.flyCard(farm, e.card, playVariant(e), to, false);
+      this.later(HIT_AT, () => this.impact(e, o));
     } else if (e.type === 'discard' || e.type === 'swap') {
-      if (farm) e.cards.forEach((c, k) => this.later(k * 0.25, () => this.tossToPile(farm, c)));
+      if (farm) e.cards.forEach((c, k) => this.later(k * 0.25, () => this.flyCard(farm, c, 0, null, true)));
     }
   }
 
@@ -363,68 +429,45 @@ export class FarmScene {
     return s;
   }
 
-  /** 牌立在农场旁的牌槽里：先放大亮相，再缩成「上一张出的牌」留在那儿 */
-  showCard(farm, card, variant) {
-    if (farm.lastCard) farm.group.remove(farm.lastCard);
+  /**
+   * 一张牌的旅程。打出：出牌人面前弹出 → 飞到目标上方（HIT_AT 时落到猪身上，特效开始）
+   * → 停一下 → 飞向场院中央缩小消失（进弃牌堆）。弃牌：直接灰着飞进中央。
+   */
+  flyCard(farm, card, variant, target, discard) {
     const s = this.cardSprite(card, variant);
-    s.position.set(farm.slot.x, 2.6, farm.slot.z);
-    farm.group.add(s);
-    farm.lastCard = s;
-    const big = [2.55, 3.4], rest = [1.5, 2];
-    this.addEffect(2.4, (dt, t) => {
-      let k;
-      if (t < 0.35) k = easeOutBack(t / 0.35) * 1;            // 弹出来
-      else if (t < 1.8) k = 1;                                 // 亮相
-      else k = 1 - (t - 1.8) / 0.6;                            // 缩回牌槽
-      const a = Math.max(0, Math.min(1, k));
-      const grow = t < 0.35 ? Math.max(0.01, k) : 1;
-      const w = (rest[0] + (big[0] - rest[0]) * a) * grow, h = (rest[1] + (big[1] - rest[1]) * a) * grow;
-      s.scale.set(w, h, 1);
-      s.position.y = 1.7 + 0.9 * a;
-    }, () => { s.scale.set(rest[0], rest[1], 1); s.position.y = 1.7; });
-  }
-
-  /** 弃掉的牌：从出牌人那里翻飞进弃牌堆 */
-  tossToPile(farm, card) {
-    const s = this.cardSprite(card);
-    s.material.color.setHex(0xbbbbbb);
-    const a = this.slotWorld(farm, 2.6), b = this.discardPile.getWorldPosition(new THREE.Vector3());
-    b.y += 0.6;
+    if (discard) s.material.color.setHex(0xaaaaaa);
+    const start = this.slotWorld(farm, 2.8);
+    const pile = new THREE.Vector3(0, 0.8, 0);
+    s.position.copy(start);
     this.scene.add(s);
-    this.addEffect(0.9, (dt, t) => {
-      const k = t / 0.9;
-      s.position.lerpVectors(a, b, k);
-      s.position.y += Math.sin(k * Math.PI) * 2.5;
-      s.material.rotation = k * Math.PI * 1.5;
-      const sc = 1.9 - k * 0.9;
-      s.scale.set(sc * 0.75, sc, 1);
-    }, () => this.scene.remove(s));
-  }
-
-  /** 一颗发光的弹丸沿弧线从牌飞到目标，拖着小尾巴 */
-  shoot(from, to, color = 0xffffff) {
-    const mid = from.clone().lerp(to, 0.5);
-    mid.y = Math.max(from.y, to.y) + 3.5;
-    const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 12), new THREE.MeshBasicMaterial({ color }));
-    const glow = new THREE.PointLight(color, 8, 6);
-    ball.add(glow);
-    this.scene.add(ball);
-    const start = 0.4, dur = HIT_AT - start;
-    let lastTrail = 0;
-    this.addEffect(HIT_AT, (dt, t) => {
-      ball.visible = t >= start;
-      if (t < start) return;
-      const k = Math.min(1, (t - start) / dur);
-      ball.position.copy(curve.getPoint(k));
-      if (t - lastTrail > 0.03) {
-        lastTrail = t;
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8 }));
-        dot.position.copy(ball.position);
-        this.scene.add(dot);
-        this.addEffect(0.4, (d2, t2) => { dot.material.opacity = 0.8 * (1 - t2 / 0.4); dot.scale.setScalar(1 - t2 / 0.5); }, () => this.scene.remove(dot));
+    const W = 2.4, H = 3.2;
+    const arc = (a, b, k, lift) => { const p = a.clone().lerp(b, k); p.y += Math.sin(k * Math.PI) * lift; return p; };
+    const T = discard
+      ? { pop: 0.25, fly: 0.25, hold: 0.25, out: 0.85 }
+      : { pop: 0.3, fly: HIT_AT - 0.35, hold: 0.35 + 0.8, out: 0.6 };
+    const t1 = T.pop, t2 = t1 + (discard ? 0 : T.fly), t3 = t2 + T.hold, t4 = t3 + T.out;
+    const hitPos = target || start;
+    this.addEffect(t4, (dt, t) => {
+      let scale = 1;
+      if (t < t1) { // 弹出来
+        scale = Math.max(0.01, easeOutBack(t / t1));
+        s.position.copy(start);
+      } else if (t < t2) { // 飞向目标
+        const k = (t - t1) / (t2 - t1);
+        s.position.copy(arc(start, hitPos, k * k * (3 - 2 * k), 2.5));
+      } else if (t < t3) { // 落在目标上方，轻轻一顿
+        s.position.copy(hitPos);
+        const k = (t - t2) / T.hold;
+        scale = 1 + Math.sin(Math.min(1, k * 4) * Math.PI) * 0.12;
+      } else { // 进弃牌堆：飞到场院中央，转着缩小、变淡
+        const k = (t - t3) / T.out;
+        s.position.copy(arc(hitPos, pile, k, 1.5));
+        s.material.rotation = k * Math.PI;
+        scale = 1 - k * 0.8;
+        s.material.opacity = 1 - k * k;
       }
-    }, () => this.scene.remove(ball));
+      s.scale.set(W * scale, H * scale, 1);
+    }, () => this.scene.remove(s));
   }
 
   /** 特效落到目标上（和卡面画的内容对应） */
@@ -709,48 +752,75 @@ export class FarmScene {
 }
 
 // ---------- 模型 ----------
+/** 卡面上那种圆滚滚的小粉猪：大脑袋、椭圆大鼻子、大白眼睛、腮红、耷拉的耳朵、卷尾巴、深色小蹄子 */
 function buildPig() {
   const group = new THREE.Group();
-  const skin = mat(C.pink);
-  const dark = mat(C.pinkDark);
+  const inner = new THREE.Group();
+  inner.scale.setScalar(0.9);
+  group.add(inner);
+  const skin = mat(0xf7a9bd, { roughness: 0.65 });
+  const dark = mat(0xec8aa5, { roughness: 0.6 });
+  const snoutMat = mat(0xf590ab, { roughness: 0.5 });
   const mudMat = mat(C.mud, { roughness: 1 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.8, 20, 16), skin);
-  body.scale.set(1, 0.85, 1.25); body.position.y = 0.95; body.castShadow = true; group.add(body);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 16), skin);
-  head.position.set(0, 1.3, 1.05); head.castShadow = true; group.add(head);
-  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.22, 16), dark);
-  snout.rotation.x = Math.PI / 2; snout.position.set(0, 1.2, 1.6); group.add(snout);
-  for (const x of [-0.08, 0.08]) {
-    const nostril = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), mat(0x5a2a3a));
-    nostril.position.set(x, 1.2, 1.71); group.add(nostril);
+  const hoof = mat(0x6b3f2e);
+  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz); mesh.castShadow = true;
+    inner.add(mesh); return mesh;
+  };
+  // 身体 + 圆肚子
+  add(new THREE.SphereGeometry(0.95, 24, 18), skin, 0, 1.0, -0.15, 1.05, 0.92, 1.2);
+  // 大脑袋
+  add(new THREE.SphereGeometry(0.72, 24, 18), skin, 0, 1.55, 0.85);
+  // 椭圆大鼻子 + 两个鼻孔
+  const snout = add(new THREE.CylinderGeometry(0.32, 0.34, 0.26, 24), snoutMat, 0, 1.38, 1.55, 1.25, 1, 0.95);
+  snout.rotation.x = Math.PI / 2;
+  for (const x of [-0.13, 0.13]) {
+    const n = add(new THREE.SphereGeometry(0.075, 10, 8), mat(0x7a2e45), x, 1.38, 1.68, 0.8, 1.2, 0.4);
+    n.castShadow = false;
   }
-  for (const x of [-0.2, 0.2]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), mat(0x222222));
-    eye.position.set(x, 1.45, 1.5); group.add(eye);
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.35, 4), dark);
-    ear.position.set(x * 1.7, 1.8, 0.95); ear.rotation.z = x > 0 ? -0.4 : 0.4; group.add(ear);
+  // 笑嘴
+  const smile = add(new THREE.TorusGeometry(0.16, 0.035, 6, 16, Math.PI), mat(0x8a2e45), 0, 1.13, 1.43);
+  smile.rotation.z = Math.PI;
+  // 大眼睛：白眼球 + 黑眼珠 + 高光
+  for (const x of [-0.27, 0.27]) {
+    add(new THREE.SphereGeometry(0.17, 14, 12), mat(0xffffff, { roughness: 0.3 }), x, 1.8, 1.38, 1, 1.15, 0.7);
+    add(new THREE.SphereGeometry(0.085, 10, 8), mat(0x1f1a1a, { roughness: 0.2 }), x * 0.95, 1.8, 1.5);
+    add(new THREE.SphereGeometry(0.03, 6, 6), mat(0xffffff), x * 0.95 + 0.03, 1.85, 1.57);
+    // 腮红
+    const blush = add(new THREE.SphereGeometry(0.13, 10, 8), mat(0xff7f9f, { roughness: 0.9 }), x * 1.75, 1.42, 1.25, 1, 0.6, 0.4);
+    blush.castShadow = false;
   }
-  for (const [x, z] of [[-0.4, -0.5], [0.4, -0.5], [-0.4, 0.5], [0.4, 0.5]]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.45, 8), dark);
-    leg.position.set(x, 0.25, z); leg.castShadow = true; group.add(leg);
+  // 耷拉的大耳朵（外粉内深）
+  for (const s of [-1, 1]) {
+    const ear = add(new THREE.ConeGeometry(0.28, 0.6, 12), dark, s * 0.5, 2.1, 0.75);
+    ear.rotation.set(0.5, 0, -s * 0.9);
   }
-  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.04, 6, 12, Math.PI * 1.6), dark);
-  tail.position.set(0, 1.1, -1.0); group.add(tail);
+  // 四条小短腿 + 深色蹄子
+  for (const [x, z] of [[-0.45, -0.6], [0.45, -0.6], [-0.45, 0.4], [0.45, 0.4]]) {
+    add(new THREE.CylinderGeometry(0.2, 0.18, 0.45, 10), skin, x, 0.32, z);
+    add(new THREE.CylinderGeometry(0.19, 0.2, 0.14, 10), hoof, x, 0.07, z);
+  }
+  // 卷尾巴
+  const tail = add(new THREE.TorusGeometry(0.15, 0.05, 6, 14, Math.PI * 1.7), dark, 0, 1.25, -1.28);
+  tail.rotation.y = Math.PI / 2;
 
+  // 泥点（脏猪时显示）
   const spots = new THREE.Group();
-  const spotDefs = [[0.5, 1.2, 0.3, 0.32], [-0.55, 1.0, -0.3, 0.38], [0.1, 1.55, -0.4, 0.3], [-0.3, 1.5, 1.2, 0.2], [0.35, 0.75, -0.7, 0.3], [-0.2, 0.7, 0.6, 0.28]];
+  const spotDefs = [[0.6, 1.25, 0.1, 0.34], [-0.62, 1.05, -0.4, 0.4], [0.15, 1.7, -0.5, 0.32], [-0.35, 1.85, 1.0, 0.2], [0.4, 0.75, -0.85, 0.3], [-0.25, 0.7, 0.45, 0.3], [0.45, 1.6, 0.95, 0.16]];
   for (const [x, y, z, r] of spotDefs) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), mudMat);
-    s.position.set(x, y, z); s.scale.set(1, 0.6, 1); spots.add(s);
+    const sp = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), mudMat);
+    sp.position.set(x, y, z); sp.scale.set(1, 0.55, 1); spots.add(sp);
   }
   spots.visible = false;
-  group.add(spots);
+  inner.add(spots);
 
   return {
     group, tail,
     setDirty(dirty) {
-      skin.color.setHex(dirty ? C.mudLight : C.pink);
-      dark.color.setHex(dirty ? C.mud : C.pinkDark);
+      skin.color.setHex(dirty ? 0xc0896a : 0xf7a9bd);
+      dark.color.setHex(dirty ? 0x9b6a4e : 0xec8aa5);
+      snoutMat.color.setHex(dirty ? 0xa8735a : 0xf590ab);
       spots.visible = dirty;
     },
   };
@@ -813,28 +883,28 @@ function buildPrettyKit() {
   const bowMat = mat(C.bow);
   for (const s of [-1, 1]) {
     const loop = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 4), bowMat);
-    loop.rotation.z = s * Math.PI / 2; loop.position.set(s * 0.22, 1.9, 0.9); kit.add(loop);
+    loop.rotation.z = s * Math.PI / 2; loop.position.set(0.42 + s * 0.2, 1.95, 0.62); kit.add(loop);
   }
   const knot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), bowMat);
-  knot.position.set(0, 1.9, 0.9); kit.add(knot);
+  knot.position.set(0.42, 1.95, 0.62); kit.add(knot);
   const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.6, 6), mat(C.woodDark));
   stick.position.set(0.7, 1.9, 0); kit.add(stick);
   const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.5, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0xffb3d1, side: THREE.DoubleSide, roughness: 0.6 }));
   canopy.position.set(0.7, 2.85, 0); canopy.castShadow = true; kit.add(canopy);
   const pearl = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 6, 20), mat(C.white, { roughness: 0.2 }));
-  pearl.rotation.x = Math.PI / 2; pearl.position.set(0, 1.05, 0.75); kit.add(pearl);
+  pearl.rotation.x = Math.PI / 2; pearl.position.set(0, 0.98, 0.72); kit.add(pearl);
   // 卡面上的小皇冠
   const goldMat = mat(C.gold, { metalness: 0.7, roughness: 0.3 });
   const band = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.12, 12, 1, true), goldMat);
-  band.position.set(0, 1.85, 0.75); kit.add(band);
+  band.position.set(0, 2.0, 0.72); kit.add(band);
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
     const spike = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), goldMat);
-    spike.position.set(Math.cos(a) * 0.27, 1.99, 0.75 + Math.sin(a) * 0.27); kit.add(spike);
+    spike.position.set(Math.cos(a) * 0.27, 2.14, 0.72 + Math.sin(a) * 0.27); kit.add(spike);
   }
   // 蓬蓬裙
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.05, 0.45, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9a2ef, side: THREE.DoubleSide, roughness: 0.7 }));
-  skirt.position.set(0, 0.62, 0); kit.add(skirt);
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.25, 0.5, 18, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9a2ef, side: THREE.DoubleSide, roughness: 0.7 }));
+  skirt.position.set(0, 0.6, -0.1); kit.add(skirt);
   return kit;
 }
 

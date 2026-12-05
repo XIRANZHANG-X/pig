@@ -72,9 +72,27 @@ export function createGame(o) {
     events: [],
   };
   state.gameId = state.seed;
-  const start = o.startPlayer ?? Math.floor(nextRandom(state) * names.length);
+  let start = o.startPlayer;
+  if (start == null) {
+    state.dice = rollForStart(state, names.length);
+    start = state.dice[state.dice.length - 1].winner;
+  }
   startRound(state, start);
   return state;
+}
+
+/** 掷骰子定先手：每人掷一颗，最大的先手；最大点数打平的人再掷，直到分出胜负。 */
+function rollForStart(state, n) {
+  const rounds = [];
+  let contenders = [...Array(n).keys()];
+  for (;;) {
+    const rolls = contenders.map(() => 1 + Math.floor(nextRandom(state) * 6));
+    const best = Math.max(...rolls);
+    const top = contenders.filter((_, k) => rolls[k] === best);
+    rounds.push({ players: contenders, rolls, winner: top.length === 1 ? top[0] : null });
+    if (top.length === 1) return rounds;
+    contenders = top;
+  }
 }
 
 function handSize(state) { return state.options.blitz ? HAND_SIZE.blitz : HAND_SIZE.normal; }
@@ -465,6 +483,7 @@ export function viewFor(state, me) {
     events: state.events,
     seq: state.seq || 0,
     gameId: state.gameId,
+    dice: state.dice || null,
     canSwap: canSwapHand(state, me),
     playable: me >= 0 && state.players[me] ? playableCards(state, me) : [],
   };

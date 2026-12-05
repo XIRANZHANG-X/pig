@@ -29,10 +29,12 @@ let selected = null;      // 选中的手牌下标
 let lastSeen = { gameId: null, seq: -1 };
 let wasMyTurn = false;
 let handKey = '';         // 手牌内容没变时不重建 DOM，选中动画才顺滑
-const abandoned = new Set(); // 刚退出的房间：路上迟到的快照直接丢掉
+const abandoned = new Set();
+const rulesShown = new Set(); // 每个房间只在第一局开局时自动弹规则 // 刚退出的房间：路上迟到的快照直接丢掉
 
 const isLive = (g) => g && (g.phase === 'playing' || g.phase === 'luckybird');
-const isMyTurn = (g) => isLive(g) && g.current === snap?.you;
+let intro = false; // 开局掷骰子还没播完：先别亮「轮到你了」，免得剧透谁先手
+const isMyTurn = (g) => !intro && isLive(g) && g.current === snap?.you;
 const nameOf = (g, i) => (i === snap?.you ? '你' : g.players[i]?.name ?? '?');
 const ownerOf = (g, t) => (t.player === snap?.you ? '你' : g.players[t.player]?.name ?? '?');
 
@@ -67,9 +69,12 @@ const scene = new FarmScene($('scene'), { onPickPig: (t) => pickPig(t) });
 // ---------- 屏幕中央的展示队列（出牌、回合提示） ----------
 const stage = {
   el: $('stage'), q: [], busy: false, timer: null, onIdle: null,
-  push(node, ms) { this.q.push({ node, ms }); if (!this.busy) this.next(); },
+  hold: false, // 开局规则页打开时先不播，点「明白了」再播
+  push(node, ms, onShow) { this.q.push({ node, ms, onShow }); if (!this.busy && !this.hold) this.next(); },
+  resume() { this.hold = false; if (!this.busy) this.next(); },
   next() {
     clearTimeout(this.timer);
+    if (this.hold) { this.busy = false; this.el.innerHTML = ''; return; }
     const item = this.q.shift();
     if (!item) {
       this.busy = false; this.el.innerHTML = '';
@@ -80,10 +85,11 @@ const stage = {
     this.el.innerHTML = '';
     this.el.dataset.kind = item.node.classList.contains('played') ? 'played' : 'banner';
     this.el.appendChild(item.node);
+    item.onShow?.(item.node);
     const ms = this.q.length > 2 ? Math.min(item.ms, 600) : item.ms; // 积压时加快
     this.timer = setTimeout(() => { item.node.classList.add('leaving'); this.timer = setTimeout(() => this.next(), 280); }, ms);
   },
-  clear() { clearTimeout(this.timer); this.q = []; this.busy = false; this.onIdle = null; this.el.innerHTML = ''; },
+  clear() { clearTimeout(this.timer); this.q = []; this.busy = false; this.hold = false; intro = false; this.onIdle = null; this.el.innerHTML = ''; },
 };
 
 function el(tag, cls, text) {
@@ -141,7 +147,12 @@ function stageEvent(e, g) {
   const me = snap.you;
   switch (e.type) {
     case 'roundStart':
-      stage.push(banner(g.tournament ? `第 ${e.round} 局开始` : '游戏开始！', `${nameOf(g, e.current)}先出牌`, true), 1200);
+      if (e.round === 1 && g.dice?.length) {
+        intro = true;
+        g.dice.forEach((r, k) => { const d = diceNode(g, r, k, g.dice.length); stage.push(d.box, d.ms, d.onShow); });
+      }
+      stage.push(banner(g.tournament ? `第 ${e.round} 局开始` : '游戏开始！', `${nameOf(g, e.current)}先出牌`, true), 1200,
+        () => { if (intro) { intro = false; render(); } });
       break;
     case 'play':
       stage.push(playedNode(e.card, `${nameOf(g, e.player)}打出「${CARD_BY_ID[e.card].name_zh}」`, effectText(e, g), false, playVariant(e)), e.player === me ? 1500 : 2100);
@@ -342,7 +353,11 @@ function render() {
   const newGame = g.gameId !== lastSeen.gameId;
   const fresh = newGame || g.seq !== lastSeen.seq;
   const live = fresh && !(newGame && g.seq > 0); // 重连进来时不重播旧动画
-  if (newGame) { $('log').innerHTML = ''; stage.clear(); hide('result'); }
+  if (newGame) {
+    $('log').innerHTML = ''; stage.clear(); hide('result');
+    // 刚开局：先弹出这一桌的规则，点「明白了」后再播掷骰子
+    if (live && g.seq === 0 && !rulesShown.has(snap.code)) { rulesShown.add(snap.code); stage.hold = true; openRules(g.options, true); }
+  }
   if (fresh) selected = null; // 牌局变了，手牌下标可能已经对不上
   scene.update(g, { live, seats: snap.seats });
   if (fresh) for (const e of g.events) { logEvent(e, g); if (live) stageEvent(e, g); }
@@ -368,6 +383,7 @@ function renderStatus(g) {
   const s = $('status');
   s.className = '';
   if (!isLive(g)) { s.textContent = ''; return; }
+  if (intro) { s.textContent = '🎲 掷骰子决定谁先出牌…'; return; }
   if (isMyTurn(g)) {
     s.classList.add('mine');
     s.textContent = g.phase === 'luckybird' ? `🐦 幸运鸟：剩下的 ${g.players[snap.you].hand.length} 张也要出` : '🐷 轮到你了！';
@@ -501,14 +517,74 @@ function toast(text, kind) {
   toastTimer = setTimeout(() => hide('toast'), kind === 'warn' ? 3600 : 2200);
 }
 
-// ---------- 规则说明 ----------
-const rulesHtml = `
-<p>目标：先让自己面前的猪<b>全部变脏</b>的人获胜（开了「小猪选美」时，<b>全是美美猪</b>也算赢）。</p>
-<p>轮到你时，选一张牌，然后点<b>「出牌」</b>或<b>「弃牌」</b>，之后自动摸回满手。需要选目标的牌，点一只发光的猪就行。手里的牌都用不了时，可以亮牌全部换新。</p>
-<dl>${Object.values(CARD_BY_ID).map((c) => `<dt>${ICON[c.id]} ${c.name_zh} ×${c.count}${c.set === 'sauschoen' ? '（选美扩展）' : ''}</dt><dd>${c.text_zh}</dd>`).join('')}</dl>
+// ---------- 规则说明（按这一桌的模式和扩展显示对应规则） ----------
+function rulesHtml(o = {}) {
+  const cards = Object.values(CARD_BY_ID).filter((c) => o.expansion || c.set === 'base');
+  const pigs = o.expansion ? '每人 <b>3</b> 只猪' : '2 人每人 <b>5</b> 只猪，3 人 <b>4</b> 只，4 人 <b>3</b> 只';
+  const hand = o.blitz ? 4 : 3;
+  const mode = [o.expansion ? '基础 + 扩展「小猪选美」' : '基础版', o.blitz ? '闪电变体' : '', o.tournament ? '锦标赛' : ''].filter(Boolean).join(' · ');
+  return `
+<p class="mode-tag">本桌规则：${mode}</p>
+<h3>🎯 怎么赢</h3>
+<p>先让自己面前的猪<b>全部变成脏猪</b>的人获胜${o.expansion ? '；或者<b>全部变成美美猪</b>也算赢' : ''}。</p>
+<h3>🃏 开局</h3>
+<p>${pigs}，开始都是干净的。每人 <b>${hand}</b> 张手牌。大家掷骰子，点数最大的人先出牌，之后按<b>顺时针</b>轮流。</p>
+<h3>🔁 每个回合</h3>
+<p>选一张牌，点<b>「出牌」</b>或<b>「弃牌」</b>，然后自动摸回 ${hand} 张。需要目标的牌，点一只发光的猪。没有效果的牌不能打出，只能弃掉（点出牌会告诉你原因）。手里的牌<b>全都用不了</b>时，可以亮牌全部换新。</p>
+${o.blitz ? `<h3>⚡ 闪电变体</h3><p>手牌从 3 张变成 <b>4</b> 张，节奏更快。</p>` : ''}
+<h3>📖 卡牌</h3>
+<dl class="rule-cards">${cards.map((c) => `<div><img src="${artUrl(c.id)}" alt=""><dt>${c.name_zh} <small>×${c.count}</small></dt><dd>${c.text_zh}</dd></div>`).join('')}</dl>
+${o.expansion ? `<h3>🎀 小猪选美补充</h3><p>美美猪下面的猪既不算干净也不算脏，泥巴、下雨、农夫都影响不了它；只有「溜之大吉」能把美美猪赶走。圈门钉死的脏猪不能被打扮。幸运鸟打出后，剩下的牌能打的必须打出，然后摸 3 张。</p>` : ''}
+${o.tournament ? `<h3>🏆 锦标赛</h3><p>打很多局。靠脏猪赢拿泥桶（1→2→3 根胡萝卜），靠美美猪赢拿奖杯（1→2→3 颗星）。任意一叠拿完就结束，总分最高的人获胜；打平就加赛一局。</p>` : ''}
 <p class="sub">规则致敬一款经典德国卡牌游戏；本作的名称、美术和 3D 模型均为原创。</p>`;
-$('rules-body').innerHTML = rulesHtml;
-for (const a of document.querySelectorAll('.rules-link')) a.onclick = (e) => { e.preventDefault(); showEl('rules'); };
-$('rules-close').onclick = () => hide('rules');
+}
+function openRules(options, start = false) {
+  $('rules-title').textContent = start ? '开局前，先看看规则' : '怎么玩';
+  $('rules-body').innerHTML = rulesHtml(options);
+  $('rules-body').scrollTop = 0;
+  $('rules-close').textContent = start ? '明白了，开始！' : '明白了';
+  showEl('rules');
+}
+for (const a of document.querySelectorAll('.rules-link')) {
+  a.onclick = (e) => { e.preventDefault(); openRules(snap?.options || { expansion: $('opt-expansion').checked, blitz: $('opt-blitz').checked, tournament: $('opt-tournament').checked }); };
+}
+$('rules-close').onclick = () => { hide('rules'); if (stage.hold) stage.resume(); };
 
+// ---------- 掷骰子定先手 ----------
+const DIE = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+function diceNode(g, r, idx, total) {
+  const box = el('div', 'dice-box');
+  box.appendChild(el('div', 'dice-title', idx === 0 ? '🎲 掷骰子决定谁先出牌' : '🎲 平局，最大的人再掷一次'));
+  const row = el('div', 'dice-row');
+  const faces = r.players.map((p, k) => {
+    const cell = el('div', 'die-cell');
+    const face = el('div', 'die', DIE[0]);
+    cell.appendChild(face);
+    cell.appendChild(el('div', 'die-name', nameOf(g, p)));
+    row.appendChild(cell);
+    return { face, cell, v: r.rolls[k], win: r.winner === p, tie: r.winner == null && r.rolls[k] === Math.max(...r.rolls) };
+  });
+  box.appendChild(row);
+  const foot = el('div', 'dice-foot', '');
+  box.appendChild(foot);
+  const onShow = () => {
+    let n = 0;
+    const spin = setInterval(() => {
+      faces.forEach((f) => { f.face.textContent = DIE[Math.floor(Math.random() * 6)]; });
+      if (++n >= 12) {
+        clearInterval(spin);
+        faces.forEach((f) => {
+          f.face.textContent = DIE[f.v - 1];
+          f.face.classList.add('landed');
+          if (f.win) f.cell.classList.add('win');
+          if (f.tie) f.cell.classList.add('tie');
+        });
+        foot.textContent = r.winner != null
+          ? `${nameOf(g, r.winner)} 掷出 ${r.rolls[r.players.indexOf(r.winner)]} 点，先出牌！之后顺时针轮流`
+          : '点数一样大，再来一次…';
+      }
+    }, 80);
+  };
+  return { box, onShow, ms: idx === total - 1 ? 2600 : 2000 };
+}
 render();

@@ -143,17 +143,17 @@ input:focus { outline: none; border-color: var(--accent); }
   .side { position: static; width: auto; flex-direction: row; justify-content: center; align-items: center; margin-top: 8px; }
 }
 
-/* 卡牌：插画卡面（3:4）+ 底部牌名 */
+/* 卡牌：插画在上，牌名在下面单独一栏，不压住画 */
 .card {
-  width: 120px; height: 160px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; cursor: pointer;
-  display: flex; flex-direction: column; align-items: center; position: relative; overflow: hidden;
+  width: 120px; height: 168px; border: 3px solid var(--ink); border-radius: 14px; background: #fffaf0; cursor: pointer;
+  display: flex; flex-direction: column; position: relative; overflow: hidden;
   box-shadow: 0 4px 0 var(--ink); transition: transform .15s, filter .2s, opacity .2s; user-select: none; flex: 0 0 auto;
   --tone: #ddd;
 }
-.card .art { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.card .art { width: 100%; flex: 1 1 auto; min-height: 0; object-fit: cover; object-position: center 30%; display: block; pointer-events: none; }
 .card .name {
-  position: absolute; left: 0; right: 0; bottom: 0; padding: 5px 0 6px; text-align: center;
-  font-weight: 900; font-size: 17px; letter-spacing: 1px; color: #fff; background: rgba(59, 42, 30, .82);
+  flex: 0 0 auto; padding: 5px 0 6px; text-align: center; border-top: 3px solid var(--ink);
+  font-weight: 900; font-size: 16px; letter-spacing: 1px; color: var(--ink); background: var(--tone);
 }
 #hand.idle .card { filter: grayscale(.9); opacity: .55; cursor: default; }
 #hand.active .card { animation: glow 1.6s ease-in-out infinite; }
@@ -178,16 +178,43 @@ input:focus { outline: none; border-color: var(--accent); }
 #rules-body dd { margin: 0; color: var(--muted); }
 
 @media (max-height: 760px) {
-  .card { width: 99px; height: 132px; }
-  .card .name { font-size: 15px; }
+  .card { width: 100px; height: 140px; }
+  .card .name { font-size: 14px; padding: 3px 0 4px; }
   #status { font-size: 18px; }
   .banner { font-size: 34px; }
 }
 @media (max-width: 600px) {
-  .card { width: 81px; height: 108px; }
+  .card { width: 80px; height: 112px; }
   .card .name { font-size: 13px; padding: 3px 0 4px; }
   #log { display: none; }
   #hand { gap: 6px; }
   .banner { font-size: 28px; padding: 10px 20px; }
   .corner .chip { display: none; }
 }
+
+/* 规则页：内容可滚动，底部居中一个「明白了」 */
+#rules { width: min(640px, calc(100% - 32px)); max-height: calc(100% - 48px); display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+#rules.hidden { display: none !important; }
+#rules-body { flex: 1 1 auto; overflow-y: auto; padding-right: 8px; min-height: 0; }
+#rules-body h3 { margin: 14px 0 4px; font-size: 17px; }
+#rules-body p { margin: 4px 0; }
+#rules-body .mode-tag { display: inline-block; background: var(--accent); color: #fff; padding: 3px 12px; border-radius: 999px; font-weight: 700; font-size: 13px; }
+#rules-body .rule-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 6px 0; }
+#rules-body .rule-cards > div { display: grid; grid-template-columns: 46px 1fr; column-gap: 8px; align-items: start; border: 2px solid var(--line); border-radius: 10px; padding: 6px; }
+#rules-body .rule-cards img { width: 46px; height: 61px; object-fit: cover; border-radius: 6px; grid-row: span 2; }
+#rules-body .rule-cards dt { margin: 0; }
+#rules-body .rule-cards dd { font-size: 12px; }
+.rules-foot { flex: 0 0 auto; display: flex; justify-content: center; padding-top: 12px; border-top: 2px dashed var(--line); margin-top: 8px; }
+
+/* 掷骰子 */
+.dice-box { background: rgba(255, 250, 240, .96); border: 4px solid var(--ink); border-radius: 22px; padding: 16px 26px 14px; box-shadow: 0 6px 0 var(--ink), var(--shadow); animation: pop .35s cubic-bezier(.2, 1.6, .4, 1) both; }
+.dice-title { font-size: 22px; font-weight: 900; margin-bottom: 10px; }
+.dice-row { display: flex; gap: 22px; justify-content: center; }
+.die-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 14px; transition: background .2s, transform .2s; }
+.die { font-size: 84px; line-height: 1; animation: wobble .16s linear infinite; }
+.die.landed { animation: none; }
+.die-name { font-weight: 800; font-size: 15px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.die-cell.win { background: var(--gold); transform: scale(1.12); }
+.die-cell.tie { background: #ffd9e6; }
+.dice-foot { min-height: 24px; margin-top: 10px; font-weight: 700; color: var(--mud); }
+@keyframes wobble { 0% { transform: rotate(-12deg); } 50% { transform: rotate(12deg); } 100% { transform: rotate(-12deg); } }

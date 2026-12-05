@@ -477,6 +477,22 @@ test('退出：锦标赛局间退出的人不再参加，也不参与比分', ()
 });
 
 // ---------- 视图 ----------
+test('掷骰子定先手：点数最大的人先手，打平的人重掷', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = createGame({ players: ['甲', '乙', '丙', '丁'], expansion: false, seed });
+    const last = s.dice[s.dice.length - 1];
+    assert.equal(s.current, last.winner);
+    for (const r of s.dice) {
+      const best = Math.max(...r.rolls);
+      const top = r.players.filter((_, k) => r.rolls[k] === best);
+      if (r.winner == null) assert.ok(top.length > 1); else assert.deepEqual(top, [r.winner]);
+      assert.ok(r.rolls.every((v) => v >= 1 && v <= 6));
+    }
+    assert.deepEqual(viewFor(s, 0).dice, s.dice);
+  }
+  assert.equal(createGame({ players: ['甲', '乙'], expansion: false, startPlayer: 1 }).dice, undefined);
+});
+
 test('视图：只看得到自己的手牌，看不到牌堆顺序和随机种子', () => {
   const s = createGame({ players: ['a', 'b'], seed: 11 });
   const v = viewFor(s, 0);
