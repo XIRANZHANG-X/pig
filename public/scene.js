@@ -1,12 +1,11 @@
 // 桌面沙盘负责呈现服务器快照。卡牌规则和文字由原有界面处理。
 import * as THREE from 'three';
 import { artUrl, playVariant } from './cardart.js';
-import { buildBarnyard, buildPaddock, buildPig, buildBarn } from './farm-models.js';
+import { buildBarnyard, buildPigTile, buildPig, buildBarn } from './farm-models.js';
 import { ACTION_TIMING, playFarmAction } from './farm-effects.js';
-import { preloadFarmAssets } from './farm-glb.js';
 
 const HIT_AT = 0.9;
-const SPACING = 2.55;
+const SPACING = 3.15;
 const TURN = 0xf7cf81;
 const RING = 0xffdf88;
 const RING_MINE = 0x9ff0e6;
@@ -92,7 +91,7 @@ export class FarmScene {
     this.sun.shadow.radius = 3;
     Object.assign(this.sun.shadow.camera, { left: -22, right: 22, top: 23, bottom: -23, far: 70 });
     this.scene.add(this.hemisphere, this.sun);
-    buildBarnyard(this.scene);
+    this.board = buildBarnyard(this.scene);
 
     this.farms = [];
     this.pigObjs = [];
@@ -132,10 +131,6 @@ export class FarmScene {
     this.resize();
     this.clock = new THREE.Clock();
     this.renderer.setAnimationLoop(() => this.tick());
-    preloadFarmAssets(() => {
-      this.modelsPending = true;
-      if (!this.busy) this.refreshModels();
-    });
   }
 
   get busy() { return this.presenting || this.frames.length > 0; }
@@ -148,6 +143,7 @@ export class FarmScene {
     const stacked = w < 690 && h > w;
     if (stacked !== this.stacked) {
       this.stacked = stacked;
+      this.board.placeAccents(stacked);
       this.snapToLatest();
       this.arrangeFarms();
     }
@@ -157,7 +153,7 @@ export class FarmScene {
   placeCamera(angle = 0) {
     const w = this.width, h = this.height;
     const camera = this.camera;
-    camera.position.set(Math.sin(angle) * 34, this.stacked ? 39 : 31, Math.cos(angle) * 34);
+    camera.position.set(Math.sin(angle) * 34, this.stacked ? 35 : 26, Math.cos(angle) * 34);
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
     if (!this.farms.length) {
@@ -174,7 +170,7 @@ export class FarmScene {
       if (!farm.group.visible) continue;
       farm.group.updateMatrixWorld(true);
       for (const x of [-farm.width / 2 - 0.2, farm.width / 2 + 0.2]) {
-        for (const y of [0, 4.5]) for (const z of [-3.15, 2.75]) {
+        for (const y of [0, 4.9]) for (const z of [-3.15, 2.95]) {
           corner.set(x, y, z).applyMatrix4(farm.group.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
           left = Math.min(left, corner.x);
           right = Math.max(right, corner.x);
@@ -223,8 +219,7 @@ export class FarmScene {
     const coordinates = {
       2: [[0, 6.8, 0], [0, -7.1, 0]],
       3: [[0, 7.7, 0], [6.35, -4.9, -0.14], [-6.35, -4.9, 0.14]],
-      // 4 人：东西两家整块农场转 90°，猪侧身朝桌子中央，和我的猪正好垂直
-      4: [[0, 8.7, 0], [8.9, -0.6, -Math.PI / 2], [0, -8.3, 0], [-8.9, -0.6, Math.PI / 2]],
+      4: [[0, 8.7, 0], [10.1, -0.6, -0.91], [0, -8.3, 0], [-10.1, -0.6, 0.91]],
     }[n];
     this.farms.forEach((farm, index) => {
       const seat = (index - Math.max(this.you, 0) + n) % n;
@@ -237,36 +232,29 @@ export class FarmScene {
 
   buildFarm(player, index, mine) {
     const count = Math.max(player.pigs.length, 1);
-    const width = count * SPACING + 1.35;
-    const group = buildPaddock(width, index);
+    const width = count * SPACING;
+    const group = new THREE.Group();
     if (mine) group.scale.setScalar(1.07);
 
     const edge = new THREE.MeshBasicMaterial({ color: TURN, transparent: true, opacity: 0, depthWrite: false });
-    const glow = new THREE.Group();
-    for (const z of [-2.44, 2.44]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(width - 0.48, 0.045, 0.075), edge);
-      strip.position.set(0, 0.42, z);
-      glow.add(strip);
-    }
-    for (const x of [-width / 2 + 0.24, width / 2 - 0.24]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.045, 4.88), edge);
-      strip.position.set(x, 0.42, 0);
-      glow.add(strip);
-    }
-    group.add(glow);
     const label = makeLabel();
     label.position.set(0, 0.72, -3.0);
     group.add(label);
 
     this.pigObjs[index] = player.pigs.map((_, j) => {
       const slot = new THREE.Group();
-      slot.position.set((j - (count - 1) / 2) * SPACING, 0.4, 0);
+      const offset = j - (count - 1) / 2;
+      slot.position.set(offset * SPACING, 0.31, 0.12 * offset * offset);
       group.add(slot);
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.035, 0.064), edge);
+      marker.position.set(0, 0.017, 2.03);
+      slot.add(marker);
+      const mud = buildPigTile(slot, index * 5 + j);
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1.2, 48), new THREE.MeshBasicMaterial({
         color: mine ? RING_MINE : RING, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
       }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(0, 0.035, 0.55);
+      ring.position.set(0, 0.046, 0.18);
       ring.visible = this.highlights.has(`${index}:${j}`);
       slot.add(ring);
 
@@ -274,11 +262,11 @@ export class FarmScene {
       const barn = buildBarn();
       slot.add(pig.group, barn.group);
       const hit = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 3, 16), new THREE.MeshBasicMaterial({ visible: false }));
-      hit.position.set(0, 1.25, 0.74);
+      hit.position.set(0, 1.38, 0.24);
       hit.userData = { player: index, pig: j };
       slot.add(hit);
       this.pickables.push(hit);
-      return { slot, ring, pig, barn, state: null, bounce: 0, hop: 0 };
+      return { slot, ring, pig, barn, mud, yaw: [-0.36, -0.20, 0.10, -0.27, 0.14][j], state: null, bounce: 0, hop: 0 };
     });
 
     this.scene.add(group);
@@ -336,7 +324,6 @@ export class FarmScene {
 
   playNextFrame() {
     if (this.presenting) return;
-    this.refreshModels();
     while (this.frames.length) {
       const view = this.frames.shift();
       const event = view.events?.find((e) => e.type === 'play');
@@ -421,15 +408,11 @@ export class FarmScene {
   applyPig(o, state) {
     o.pig.setAppearance(state);
     o.barn.setAppearance(state);
-    o.barn.group.visible = state.barn;
-    o.pig.group.position.z = state.barn ? 0.63 : 0.78;
+    o.barn.group.visible = Boolean(state.barn);
+    o.pig.group.position.z = state.barn ? -0.13 : 0.10;
+    o.pig.group.rotation.y = state.barn ? o.yaw * 0.6 : o.yaw;
+    o.mud.visible = Boolean(state.dirty && !state.pretty);
     o.state = state;
-  }
-
-  refreshModels() {
-    if (!this.modelsPending) return;
-    this.modelsPending = false;
-    for (const row of this.pigObjs) for (const o of row) if (o.state) this.applyPig(o, o.state);
   }
 
   setHighlights(targets) {

@@ -516,10 +516,9 @@ function farmer(scene, target, settle) {
 function lock(scene, target, settle) {
   const root = new THREE.Group();
   const point = under(target.slot, target.barn.fenceFront, new THREE.Vector3(0, 0.94, 1.08));
-  const rails = Boolean(target.barn.group.userData.farmAsset);
   const timber = clay(paint.timber), metal = clay(paint.iron, { metalness: 0.58 });
   const planks = [-1, 1].map((side) => {
-    const plank = box(root, timber, 0, 0, 0, 2.10, 0.19, 0.11);
+    const plank = box(root, timber, 0, 0, 0, 2.34, 0.17, 0.12);
     for (const x of [-0.80, 0.81]) tube(plank, metal, x, 0, 0.063, 0.031, 0.031, 0.023).rotation.x = Math.PI / 2;
     return { plank, side };
   });
@@ -537,9 +536,9 @@ function lock(scene, target, settle) {
     for (const { plank, side } of planks) {
       plank.position.copy(point);
       plank.position.x += side * (1 - enter) * 1.48;
-      plank.position.z += 0.11 + (1 - enter) * 0.54;
-      if (rails) plank.position.y += side * 0.16;
-      plank.rotation.z = side * ((rails ? 0 : 0.59) + (1 - enter) * 0.96);
+      plank.position.z += (1 - enter) * 0.54;
+      plank.position.y += side * 0.16;
+      plank.rotation.z = side * (1 - enter) * 0.96;
       plank.scale.setScalar(Math.max(0.01, ramp(t, 0.02, 0.25)));
     }
     const strikeA = Math.exp(-((t - 0.49) ** 2) / 0.0028);
@@ -673,34 +672,125 @@ function escape(scene, target, settle) {
   });
 }
 
-function luckybird(scene, farm) {
-  const root = new THREE.Group();
+function buildLuckyBird(parent, perched = false) {
   const air = new THREE.Group();
-  root.add(air);
-  const feathers = clay(0x538bb5), wing = clay(0x34628c), belly = clay(0xf9edd8);
-  const beak = clay(paint.gold), leaf = clay(0x70c868), dark = clay(0x352d45);
-  oval(air, feathers, 0, 0, 0, 0.56, 0.38, 0.36);
-  oval(air, belly, 0.13, -0.13, 0, 0.40, 0.27, 0.31);
-  oval(air, feathers, 0.41, 0.22, 0, 0.31, 0.295, 0.28);
-  tube(air, beak, 0.73, 0.15, 0, 0.005, 0.116, 0.28, 8).rotation.z = -Math.PI / 2;
+  air.name = 'Lucky bird';
+  parent.add(air);
+  const feathers = clay(0x46578a), wing = clay(0x343d70), belly = clay(0xffe9c7);
+  const beak = clay(0xeb902f), leaf = clay(0x75a731), stem = clay(0x496d2c), dark = clay(0x34262c);
+  oval(air, feathers, 0, 0, 0, 0.52, 0.37, 0.33);
+  oval(air, belly, 0.15, -0.11, 0, 0.39, 0.27, 0.31);
+  oval(air, feathers, 0.36, 0.24, 0, 0.32, 0.31, 0.29);
+  tube(air, beak, 0.68, 0.17, 0, 0.012, 0.105, 0.29, 12).rotation.z = -Math.PI / 2;
   for (const side of [-1, 1]) {
-    oval(air, dark, 0.50, 0.28, side * 0.21, 0.05, 0.065, 0.041);
-    const plume = oval(air, wing, -0.52, 0.05, side * 0.12, 0.33, 0.083, 0.123);
-    plume.rotation.y = side * 0.29;
+    oval(air, belly, 0.48, 0.28, side * 0.219, 0.12, 0.136, 0.074);
+    oval(air, dark, 0.525, 0.283, side * 0.273, 0.052, 0.075, 0.035);
+    oval(air, belly, 0.538, 0.32, side * 0.296, 0.014, 0.017, 0.010);
+    oval(air, beak, 0.08, -0.329, side * 0.149, 0.13, 0.07, 0.062);
+    for (let i = 0; i < 3; i++) {
+      const plume = oval(air, wing, -0.53 - i * 0.036, 0.027 + i * 0.024, side * (0.04 + i * 0.052), 0.31, 0.06, 0.062);
+      plume.rotation.y = side * (0.19 + i * 0.09);
+    }
   }
+  for (let i = 0; i < 3; i++) {
+    oval(air, wing, 0.21 + i * 0.034, 0.49, (i - 1) * 0.072, 0.124, 0.042, 0.033).rotation.z = 0.36 + i * 0.16;
+  }
+  const clover = new THREE.Group();
+  clover.position.set(0.806, 0.137, 0.01);
+  clover.rotation.set(-0.1, -0.21, -0.24);
+  air.add(clover);
+  tube(clover, stem, 0.108, -0.037, 0, 0.019, 0.021, 0.232).rotation.z = -Math.PI * 0.60;
+  const leaves = new THREE.Group();
+  leaves.position.set(0.21, -0.072, 0);
+  clover.add(leaves);
   for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI * 0.5 + 0.74;
-    const leaflet = oval(air, leaf, 0.88 + Math.cos(a) * 0.10, -0.005 + Math.sin(a) * 0.10, 0, 0.13, 0.086, 0.05);
-    leaflet.rotation.z = a;
+    const petal = new THREE.Group();
+    petal.rotation.z = Math.PI * (0.18 + i * 0.5);
+    leaves.add(petal);
+    oval(petal, leaf, 0.093, -0.032, 0, 0.101, 0.057, 0.035).rotation.z = -0.3;
+    oval(petal, leaf, 0.093, 0.032, 0, 0.101, 0.057, 0.035).rotation.z = 0.3;
   }
   const wings = [-1, 1].map((side) => {
     const panel = new THREE.Group();
     air.add(panel);
     panel.position.z = side * 0.23;
-    oval(panel, wing, -0.13, 0.015, side * 0.37, 0.36, 0.10, 0.58).rotation.y = side * 0.22;
-    for (let i = 0; i < 3; i++) oval(panel, feathers, -0.29 - i * 0.053, -0.02, side * (0.39 + i * 0.12), 0.25, 0.064, 0.127);
+    if (perched) panel.rotation.x = side * 1.13;
+    oval(panel, wing, -0.13, 0.015, side * 0.29, 0.35, 0.105, 0.44).rotation.y = side * 0.22;
+    for (let i = 0; i < 3; i++) oval(panel, feathers, -0.29 - i * 0.047, -0.02, side * (0.29 + i * 0.09), 0.23, 0.06, 0.115);
     return { panel, side };
   });
+  return { air, wings };
+}
+
+export function buildFarmAccents(board) {
+  const wood = clay(0xb5804f), edge = clay(0x925837);
+  const addFence = (x, z) => {
+    const fence = new THREE.Group();
+    fence.position.set(x, 0.02, z);
+    board.add(fence);
+    for (const offset of [-0.78, 0.78]) box(fence, edge, offset, 0.52, 0, 0.17, 1.04, 0.18);
+    for (const y of [0.39, 0.75]) box(fence, wood, 0, y, 0.02, 1.59, 0.134, 0.12);
+    return fence;
+  };
+  const lumber = addFence(-10.7, -9.8);
+  lumber.rotation.y = -0.38;
+  for (let i = 0; i < 3; i++) {
+    box(lumber, i === 1 ? edge : wood, -0.42 + i * 0.06, 0.08 + i * 0.13, 0.57, 1.56, 0.126, 0.36).rotation.y = i * 0.10;
+  }
+
+  const perch = addFence(10.5, -10.1);
+  perch.rotation.y = 0.32;
+  const { air: bird } = buildLuckyBird(perch, true);
+  bird.scale.setScalar(0.76);
+  bird.position.set(-0.67, 1.33, 0.08);
+  bird.rotation.y = -0.38;
+
+  const washStation = new THREE.Group();
+  const dressingStation = new THREE.Group();
+  board.add(washStation, dressingStation);
+  const { person: cleaner } = makeWorker(washStation);
+  cleaner.position.y = 0.03;
+  cleaner.rotation.y = 0.44;
+  cleaner.scale.setScalar(0.92);
+  const bucket = new THREE.Group();
+  bucket.position.set(0.91, 0.03, 0.35);
+  washStation.add(bucket);
+  tube(bucket, wood, 0, 0.22, 0, 0.28, 0.21, 0.41);
+  tube(bucket, edge, 0, 0.396, 0, 0.289, 0.283, 0.053);
+  tube(bucket, clay(0x6b9d9d), 0, 0.423, 0, 0.237, 0.237, 0.011);
+  box(bucket, clay(0xddbc80), 0.42, 0.048, 0.12, 0.31, 0.09, 0.20);
+  box(bucket, wood, 0.42, 0.113, 0.12, 0.33, 0.069, 0.22);
+
+  const { person: stylist } = makeWorker(dressingStation, true);
+  stylist.position.y = 0.03;
+  stylist.rotation.y = -0.57;
+  stylist.scale.copy(cleaner.scale);
+  const caseGroup = new THREE.Group();
+  caseGroup.position.set(-0.94, 0.03, 0.34);
+  caseGroup.rotation.y = -0.45;
+  dressingStation.add(caseGroup);
+  box(caseGroup, wood, 0, 0.16, 0, 0.76, 0.32, 0.49);
+  box(caseGroup, edge, 0, 0.51, -0.23, 0.76, 0.48, 0.094).rotation.x = -0.2;
+  box(caseGroup, clay(0xb29ac9), 0, 0.52, -0.16, 0.65, 0.37, 0.049).rotation.x = -0.2;
+  box(caseGroup, clay(0xe0a850), 0, 0.23, 0.253, 0.105, 0.073, 0.031);
+  const fabric = clay(0xb28cca);
+  oval(caseGroup, fabric, 0.135, 0.321, 0.046, 0.177, 0.067, 0.13);
+  box(caseGroup, clay(0xffd8dc), -0.17, 0.341, 0.028, 0.095, 0.052, 0.29).rotation.y = -0.36;
+  for (const x of [-0.061, 0.061]) {
+    oval(caseGroup, clay(0xd291ae), x, 0.544, -0.119, 0.067, 0.038, 0.024).rotation.z = x * 8;
+  }
+  return (stacked) => {
+    lumber.position.set(stacked ? -6.4 : -10.7, 0.02, stacked ? -12.3 : -9.8);
+    perch.position.set(stacked ? 6.25 : 10.5, 0.02, stacked ? -12.3 : -10.1);
+    washStation.position.set(stacked ? -6.65 : -10.35, 0, stacked ? 8.9 : 8.45);
+    dressingStation.position.set(stacked ? 6.65 : 10.22, 0, stacked ? 8.9 : 8.45);
+    for (const accent of [lumber, perch, washStation, dressingStation]) accent.scale.setScalar(stacked ? 0.82 : 1);
+  };
+}
+
+function luckybird(scene, farm) {
+  const root = new THREE.Group();
+  const { air, wings } = buildLuckyBird(root);
   const sparkleMat = halo(paint.gold);
   const sparkleGeo = new THREE.OctahedronGeometry(0.11);
   const glints = Array.from({ length: 21 }, () => mesh(root, sparkleGeo, sparkleMat, 0, 0, 0));
