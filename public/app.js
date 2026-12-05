@@ -64,7 +64,10 @@ function send(event, payload = {}) {
 }
 
 // ---------- 3D ----------
-const scene = new FarmScene($('scene'), { onPickPig: (t) => pickPig(t) });
+const scene = new FarmScene($('scene'), {
+  onPickPig: (t) => pickPig(t),
+  onIdle: () => { if (snap?.game) renderResult(snap.game); },
+});
 
 // ---------- 屏幕中央的展示队列（出牌、回合提示） ----------
 const stage = {
@@ -459,6 +462,7 @@ function renderResult(g) {
   const over = g.phase === 'roundOver' || g.phase === 'gameOver';
   if (!over) { hide('result'); return; }
   if (stage.busy) { stage.onIdle = () => render(); return; } // 等最后一张牌的动画放完
+  if (scene.busy) return;
   const w = g.roundWinner;
   const champ = g.champion;
   const who = (i) => (i === snap.you ? '你' : g.players[i]?.name ?? '');
