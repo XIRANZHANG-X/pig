@@ -245,16 +245,19 @@ export class FarmScene {
     const radius = n === 2 ? 8 : 9.5;
     players.forEach((p, i) => {
       const rel = ((i - Math.max(you, 0)) + n) % n;
-      this.farms.push(this.buildFarm(p, i, (rel / n) * Math.PI * 2, radius, rel === 0));
+      // 对手的猪顺着各自农场的方向、脸朝桌子中央；自己的猪脸朝镜头
+      const faceCenter = rel !== 0;
+      this.farms.push(this.buildFarm(p, i, (rel / n) * Math.PI * 2, radius, rel === 0, faceCenter));
     });
     this.placeCamera();
     return true;
   }
 
-  buildFarm(player, index, angle, radius, mine) {
+  buildFarm(player, index, angle, radius, mine, faceCenter = false) {
     const group = new THREE.Group();
     group.position.set(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
     group.rotation.y = angle;
+    if (mine) group.scale.setScalar(MINE_SCALE); // 自己的猪看起来比别人的大一圈
     const count = Math.max(player.pigs.length, 1);
     const spacing = 2.6;
     const width = count * spacing + 1.2;
@@ -264,15 +267,25 @@ export class FarmScene {
     glow.position.y = 0.12; group.add(glow);
     const plot = new THREE.Mesh(new THREE.BoxGeometry(width, 0.4, 5.2), mat(C.grass));
     plot.position.y = 0.2; plot.receiveShadow = true; group.add(plot);
-    const mudPatch = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.05, 24), mat(C.mud));
-    mudPatch.scale.set(width / 2.4, 1, 0.5); mudPatch.position.set(0, 0.42, 1.9); group.add(mudPatch);
+    // 四面围栏
     const fenceMat = mat(C.wood);
-    for (let x = -width / 2; x <= width / 2 + 0.01; x += 1) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.7, 0.15), fenceMat);
-      post.position.set(x, 0.75, -2.5); post.castShadow = true; group.add(post);
-    }
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(width, 0.1, 0.08), fenceMat);
-    rail.position.set(0, 0.9, -2.5); group.add(rail);
+    const hw = width / 2 - 0.1, hd = 2.5;
+    const fenceSide = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0), steps = Math.max(1, Math.round(len));
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.7, 0.15), fenceMat);
+        post.position.set(x0 + (x1 - x0) * t, 0.75, z0 + (z1 - z0) * t); post.castShadow = true; group.add(post);
+      }
+      for (const y of [0.7, 0.95]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.07), fenceMat);
+        rail.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+        rail.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+        group.add(rail);
+      }
+    };
+    fenceSide(-hw, -hd, hw, -hd); fenceSide(-hw, hd, hw, hd);
+    fenceSide(-hw, -hd, -hw, hd); fenceSide(hw, -hd, hw, hd);
 
     // 名牌：一律放在朝向中央牌堆的一侧（自己的放前面会被手牌区挡住）
     const label = makeLabel();
@@ -283,7 +296,7 @@ export class FarmScene {
     player.pigs.forEach((_, j) => {
       const slot = new THREE.Group();
       slot.position.set((j - (count - 1) / 2) * spacing, 0.4, 0);
-      slot.rotation.y = -angle; // 所有猪都朝向镜头
+      slot.rotation.y = faceCenter ? Math.PI : 0; // 跟农场同一个朝向：对手朝中央，自己朝镜头
       group.add(slot);
       pigs.push(this.buildPigSlot(slot, index, j));
     });
@@ -346,11 +359,9 @@ export class FarmScene {
       farm.group.visible = p.active !== false && p.pigs.length > 0;
       const isTurn = playing && i === view.current;
       farm.isTurn = isTurn;
-      const dirty = p.pigs.filter((g) => g.dirty && !g.pretty).length;
-      const pretty = p.pigs.filter((g) => g.pretty).length;
-      const stats = `脏猪 ${dirty}/${p.pigs.length}` + (view.options?.expansion ? ` · 美美猪 ${pretty}/${p.pigs.length}` : '');
+      // 名牌只写名字：几只脏猪、几只美美猪留给玩家自己看场面
       const offline = seats[i] && seats[i].connected === false && !seats[i].left;
-      drawLabel(farm.label, { name: p.name + (i === view.you ? '（你）' : ''), stats: offline ? '📴 掉线中…' : stats, active: isTurn });
+      drawLabel(farm.label, { name: p.name + (i === view.you ? '（你）' : ''), stats: offline ? '📴 掉线中…' : '', active: isTurn });
 
       p.pigs.forEach((s, j) => {
         const o = this.pigObjs[i]?.[j];
@@ -909,6 +920,8 @@ function buildPrettyKit() {
 }
 
 // ---------- 名牌 ----------
+const MINE_SCALE = 1.3;
+
 function makeLabel() {
   const canvas = document.createElement('canvas');
   canvas.width = 640; canvas.height = 200;
@@ -927,18 +940,23 @@ function drawLabel(sprite, { name, stats, active }) {
   u.key = key;
   const ctx = u.canvas.getContext('2d');
   ctx.clearRect(0, 0, 640, 200);
+  // 没有副标题时名牌收窄成一行
+  const top = stats ? 8 : 40, h = stats ? 184 : 120;
   ctx.fillStyle = active ? '#ff5fa2' : 'rgba(255,250,240,0.95)';
   ctx.strokeStyle = '#3b2a1e'; ctx.lineWidth = 8;
-  roundRect(ctx, 8, 8, 624, 184, 48); ctx.fill(); ctx.stroke();
+  roundRect(ctx, 8, top, 624, h, 48); ctx.fill(); ctx.stroke();
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = active ? '#fff' : '#3b2a1e';
-  ctx.font = 'bold 62px "PingFang SC","Microsoft YaHei",sans-serif';
-  ctx.fillText((active ? '▶ ' : '') + name, 320, 72, 590);
-  ctx.font = '40px "PingFang SC","Microsoft YaHei",sans-serif';
-  ctx.fillStyle = active ? '#ffe3ef' : '#7a6656';
-  ctx.fillText(stats, 320, 145, 590);
+  ctx.font = `bold 70px ${LABEL_FONT}`;
+  ctx.fillText((active ? '▶ ' : '') + name, 320, stats ? 72 : 100, 590);
+  if (stats) {
+    ctx.font = `44px ${LABEL_FONT}`;
+    ctx.fillStyle = active ? '#ffe3ef' : '#7a6656';
+    ctx.fillText(stats, 320, 145, 590);
+  }
   u.tex.needsUpdate = true;
 }
+const LABEL_FONT = '"Microsoft YaHei","微软雅黑","PingFang SC",sans-serif';
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
